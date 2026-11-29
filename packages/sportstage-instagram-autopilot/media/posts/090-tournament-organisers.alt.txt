@@ -1,0 +1,1 @@
+Tournament management app for local cricket and badminton tournaments: registrations, fixture plan, knockout bracket, live scores and sponsor listings in one workspace.

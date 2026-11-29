@@ -1,0 +1,7 @@
+A badminton score app that also does tennis, padel, table tennis and pickleball 🏸🎾🏓
+
+Tap a score card for each rally. SportStage tracks the server, the games and the sets, then turns your point details into a Performance Lab.
+
+What's your sport? Drop the emoji 👇
+
+#SportStage #BadmintonIndia #TableTennis #Padel #RacketSports

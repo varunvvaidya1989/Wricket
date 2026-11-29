@@ -1,0 +1,1 @@
+Plan the fixtures. Groups first, then seed the qualifiers into a knockout.

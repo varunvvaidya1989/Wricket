@@ -1,0 +1,437 @@
+{
+  "campaign": "Your game. Your stage.",
+  "notes": [
+    "Instagram search ranks keywords in the caption, on-image text and alt text, so each post repeats one primary keyword phrase in all three, in the first line of the caption.",
+    "Instagram caps posts at 5 hashtags. Each post uses 1 brand + 2 niche + 2 broad tags drawn from keywords.json.",
+    "On-image CTAs ask for saves, sends and comments, the signals that drive non-follower reach. No 'download now', pricing or availability claims are made.",
+    "Scores and brackets in graphics are illustrative and labelled as such. Sport rules are BWF / ITTF / USA Pickleball / FIP as of 2026."
+  ],
+  "brand": {
+    "name": "SportStage",
+    "handle": "",
+    "logo": "../../assets/sportstage/logo/sportstage-icon-192.png"
+  },
+  "items": [
+    {
+      "order": "010",
+      "kind": "IMAGE",
+      "name": "six-sports-one-app",
+      "sport": "multi",
+      "kicker": "Sports scoring app",
+      "headline": "Six sports. *One* scoring app.",
+      "body": "Score cricket, badminton, tennis, padel, table tennis and pickleball from the same phone.",
+      "list": [
+        "Cricket",
+        "Badminton",
+        "Tennis",
+        "Padel",
+        "Table tennis",
+        "Pickleball"
+      ],
+      "cta": "Send to your team",
+      "alt": "SportStage sports scoring app graphic: six sports, one scoring app. Cricket, badminton, tennis, padel, table tennis and pickleball listed on a dark court background.",
+      "caption": "One sports scoring app for every game you play 🏏🏸🎾\n\nCricket on Saturday, badminton on Sunday, pickleball with the office crew on Wednesday? SportStage keeps score for all six: cricket, badminton, tennis, padel, table tennis and pickleball.\n\nStart a match, tap to score, share the result with everyone who couldn't make it.\n\nSend this to the friend who runs your group chat 👇 and follow for launch updates.",
+      "hashtags": "#SportStage #ScoringApp #SportsIndia #CricketIndia #Pickleball"
+    },
+    {
+      "order": "020",
+      "kind": "REELS",
+      "name": "matchday-in-12-seconds",
+      "sport": "multi",
+      "scenes": [
+        {
+          "kicker": "Matchday",
+          "headline": "Pick your *sport*.",
+          "list": [
+            "Cricket",
+            "Badminton",
+            "Tennis",
+            "Padel",
+            "Table tennis",
+            "Pickleball"
+          ]
+        },
+        {
+          "kicker": "Setup",
+          "headline": "Add the *players*.",
+          "body": "Teams, first server and format in a few taps."
+        },
+        {
+          "kicker": "Live scoring",
+          "headline": "Tap to *score*.",
+          "score": {
+            "a": "Side A",
+            "b": "Side B",
+            "sa": "18",
+            "sb": "17",
+            "note": "Illustrative score"
+          }
+        },
+        {
+          "kicker": "Full time",
+          "headline": "Share the *result*.",
+          "body": "Send a live match link to everyone following along.",
+          "cta": "Follow for launch updates"
+        }
+      ],
+      "alt": "Twelve-second SportStage reel: pick your sport, add the players, tap to score, share the result.",
+      "caption": "Your whole matchday in 12 seconds ⏱️\n\nPick the sport → add the players → tap to score → share the result. That's the SportStage live scoring app, for cricket, badminton, tennis, padel, table tennis and pickleball.\n\nWhich sport are you playing this weekend? Tell us in the comments 👇",
+      "hashtags": "#SportStage #LiveScore #WeekendSports #Badminton #Cricket"
+    },
+    {
+      "order": "030",
+      "kind": "IMAGE",
+      "name": "box-cricket-scoring",
+      "sport": "cricket",
+      "photo": "../../assets/sportstage/sports/cricket.jpg",
+      "kicker": "Box cricket · Turf cricket",
+      "headline": "Score your *box cricket* match ball by ball.",
+      "body": "Runs, wickets, wides, no-balls and overs. One wrong tap? Undo.",
+      "cta": "Save for matchday",
+      "alt": "Cricket scoring app for box cricket and turf cricket: a batter in action above the headline 'Score your box cricket match ball by ball'.",
+      "caption": "Cricket scoring app for box cricket, turf cricket and gully matches 🏏\n\nNo more scorebook arguments at the turf. Score ball by ball on SportStage: runs, wickets, wides, no-balls and overs, with Undo for the wrong tap.\n\nWhen the last over ends, share the match link with the whole team.\n\nSave this for your next turf booking and tag your opening partner 👇",
+      "hashtags": "#SportStage #BoxCricket #TurfCricket #CricketScoring #CricketLovers"
+    },
+    {
+      "order": "040",
+      "kind": "STORIES",
+      "name": "poll-weekend-sport",
+      "sport": "multi",
+      "kicker": "Weekend poll",
+      "headline": "What are you playing this *weekend*?",
+      "body": "Reply with your letter 👇",
+      "list": [
+        "A · Cricket",
+        "B · Badminton",
+        "C · Pickleball",
+        "D · Something else"
+      ],
+      "cta": "Reply to this story"
+    },
+    {
+      "order": "050",
+      "kind": "CAROUSEL",
+      "name": "badminton-rules",
+      "sport": "badminton",
+      "slides": [
+        {
+          "kicker": "Badminton rules · 1/5",
+          "headline": "5 *badminton rules* every weekend player gets wrong.",
+          "body": "Swipe → then save for your next game.",
+          "photo": "../../assets/sportstage/sports/badminton.jpg"
+        },
+        {
+          "kicker": "Rule 1",
+          "headline": "Every rally scores a *point*.",
+          "body": "Games are played to 21. It doesn't matter who served: win the rally, win the point."
+        },
+        {
+          "kicker": "Rule 2",
+          "headline": "At 20–20, win by *two*.",
+          "body": "Keep going until one side leads by two. At 29–29, the next point wins it: 30 is the cap."
+        },
+        {
+          "kicker": "Rule 3",
+          "headline": "Even score? Serve from the *right*.",
+          "body": "Server's score even: right service court. Odd: left. The rally winner serves next."
+        },
+        {
+          "kicker": "Rule 4",
+          "headline": "Game three? Change ends at *11*.",
+          "body": "Matches are best of three games. In the deciding game, swap sides when the leader reaches 11.",
+          "cta": "Save for matchday"
+        }
+      ],
+      "alt": "Badminton rules carousel: rally point scoring to 21, win by two with a cap at 30, serve from the right court on an even score, change ends at 11 in game three.",
+      "caption": "Badminton rules most weekend players get wrong 🏸 (save this before your next game)\n\n1️⃣ Rally point scoring: every rally is a point, games to 21\n2️⃣ At 20–20 you need a two-point lead, 30 is the cap\n3️⃣ Even score = serve from the right court, odd = left\n4️⃣ In game three, change ends at 11\n\nSportStage tracks the score, the server and the games won for you, rally by rally.\n\nWhich rule starts the most arguments in your group? 👇",
+      "hashtags": "#SportStage #Badminton #BadmintonRules #BadmintonIndia #BadmintonLovers"
+    },
+    {
+      "order": "060",
+      "kind": "IMAGE",
+      "name": "pickleball-scoring-explained",
+      "sport": "pickleball",
+      "kicker": "Pickleball scoring explained",
+      "headline": "Why does *pickleball* have three numbers?",
+      "list": [
+        "Serving team's score",
+        "Receiving team's score",
+        "Server number: 1 or 2"
+      ],
+      "body": "Traditional scoring: only the serving side scores. Games to 11, win by 2. Every game starts at 0–0–2.",
+      "cta": "Send to your pickleball crew",
+      "alt": "Pickleball scoring explained: the three numbers called before a serve are the serving team's score, the receiving team's score and the server number.",
+      "caption": "Pickleball scoring explained in 10 seconds 🥒🏓\n\nThose three numbers before every serve:\n• your team's score\n• the other team's score\n• server number, 1 or 2\n\nOnly the serving team scores, games go to 11 (win by 2) and every game starts at 0–0–2.\n\nNew to pickleball in India? Send this to the friend who keeps calling the score wrong 😅 SportStage keeps it straight for you.",
+      "hashtags": "#SportStage #Pickleball #PickleballIndia #PickleballRules #PickleballLife"
+    },
+    {
+      "order": "070",
+      "kind": "REELS",
+      "name": "cricket-scoring-app",
+      "sport": "cricket",
+      "scenes": [
+        {
+          "kicker": "Gully · Box · Club",
+          "headline": "Still scoring cricket on *paper*?",
+          "photo": "../../assets/sportstage/sports/cricket.jpg"
+        },
+        {
+          "kicker": "Ball by ball",
+          "headline": "Runs. Wickets. *Extras*.",
+          "body": "Wides and no-balls counted for you, every over."
+        },
+        {
+          "kicker": "Wrong tap?",
+          "headline": "Just hit *Undo*.",
+          "score": {
+            "a": "Strikers XI",
+            "b": "Target 142",
+            "sa": "96/3",
+            "sb": "12.4 ov",
+            "note": "Illustrative score"
+          }
+        },
+        {
+          "kicker": "Last over done",
+          "headline": "Share the *scorecard*.",
+          "body": "Send the live match link to the team group.",
+          "cta": "Follow for launch updates"
+        }
+      ],
+      "alt": "SportStage cricket scoring app reel: ball-by-ball scoring with runs, wickets, wides and no-balls, an undo button and a shareable live match link.",
+      "caption": "The cricket scoring app for gully, box and club cricket 🏏\n\nBall by ball: runs, wickets, wides, no-balls, overs. Wrong tap? Undo. Last ball bowled? Share the live match link with the team.\n\nTag the person who always ends up holding the scorebook 👇",
+      "hashtags": "#SportStage #CricketScoring #GullyCricket #ClubCricket #CricketIndia"
+    },
+    {
+      "order": "080",
+      "kind": "STORIES",
+      "name": "who-keeps-score",
+      "sport": "cricket",
+      "kicker": "Shout-out",
+      "headline": "Who keeps *score* for your team?",
+      "body": "Reply with their name and we will shout them out.",
+      "cta": "Reply to this story"
+    },
+    {
+      "order": "090",
+      "kind": "IMAGE",
+      "name": "tournament-organisers",
+      "sport": "cricket",
+      "kicker": "Tournament management app",
+      "headline": "Running a *local tournament*?",
+      "list": [
+        "Team registrations",
+        "Fixture plan",
+        "Knockout bracket",
+        "Live scores",
+        "Sponsor listings"
+      ],
+      "body": "The SportStage organiser workspace keeps the whole tournament in one place.",
+      "cta": "Send to your organiser",
+      "alt": "Tournament management app for local cricket and badminton tournaments: registrations, fixture plan, knockout bracket, live scores and sponsor listings in one workspace.",
+      "caption": "A tournament management app for local cricket, badminton and pickleball tournaments 🏆\n\nRegistrations. Teams. The fixture plan. The knockout bracket. Live scores. The sponsors who made it happen.\n\nThe SportStage organiser workspace keeps all of it in one place and shows the next task at every step.\n\nOrganising a corporate, society or club tournament this season? Comment \"TOURNAMENT\" and tell us what takes the most work 👇",
+      "hashtags": "#SportStage #TournamentManagement #CricketTournament #CorporateCricket #LocalSports"
+    },
+    {
+      "order": "100",
+      "kind": "CAROUSEL",
+      "name": "run-a-cricket-tournament",
+      "sport": "cricket",
+      "slides": [
+        {
+          "kicker": "Organiser guide · 1/5",
+          "headline": "How to run a *weekend cricket tournament* in 5 steps.",
+          "body": "Save this before you book the ground."
+        },
+        {
+          "kicker": "Step 1",
+          "headline": "Open *registrations*.",
+          "body": "Collect team names and captains in one list, not across five chats."
+        },
+        {
+          "kicker": "Step 2",
+          "headline": "Plan the *fixtures*.",
+          "body": "Groups first, then seed the qualifiers into a knockout."
+        },
+        {
+          "kicker": "Step 3",
+          "headline": "Score every match *live*.",
+          "body": "Ball by ball, with a link that fans and families can follow."
+        },
+        {
+          "kicker": "Step 4 + 5",
+          "headline": "Advance the *bracket*. Thank your *sponsors*.",
+          "body": "Results move teams forward; sponsor logos sit with the tournament.",
+          "cta": "Save for matchday"
+        }
+      ],
+      "alt": "Carousel: how to run a weekend cricket tournament in five steps: registrations, fixture plan, live scoring, knockout bracket and sponsor listings.",
+      "caption": "How to run a weekend cricket tournament 🏏🏆 (save this before you book the ground)\n\n1. Open registrations in one place\n2. Plan groups, then seed the knockouts\n3. Score every match live, ball by ball\n4. Let results advance the bracket\n5. Give your sponsors a proper spot\n\nSportStage puts every step in one organiser workspace. Running a corporate cricket or society tournament? Send this to your co-organiser 👇",
+      "hashtags": "#SportStage #CricketTournament #TournamentManagement #BoxCricket #CricketIndia"
+    },
+    {
+      "order": "110",
+      "kind": "IMAGE",
+      "name": "padel-scoring",
+      "sport": "padel",
+      "photo": "../../assets/sportstage/sports/padel.jpg",
+      "kicker": "Padel scoring for beginners",
+      "headline": "Know tennis scoring? You know *padel*.",
+      "body": "15 · 30 · 40 · game. Six games wins a set, a tie-break decides 6–6. Many clubs play a golden point at 40–40.",
+      "cta": "Save before your first game",
+      "alt": "Padel scoring for beginners: a padel racket and balls on court. Points go 15, 30, 40, game; six games win a set with a tie-break at 6-6.",
+      "caption": "Padel scoring for beginners 🎾 (it's the same as tennis)\n\n15 → 30 → 40 → game\nFirst to 6 games wins the set (by 2), tie-break at 6–6\nAt 40–40 it's deuce, or a golden point if your club plays one\n\nPadel is growing fast in India's cities. Booked your first court yet? SportStage keeps the score so you can focus on the walls 😄 Follow for launch updates.",
+      "hashtags": "#SportStage #Padel #PadelIndia #PadelLife #PadelTennis"
+    },
+    {
+      "order": "120",
+      "kind": "REELS",
+      "name": "racket-sports-scoring",
+      "sport": "badminton",
+      "scenes": [
+        {
+          "kicker": "Racket sports",
+          "headline": "Badminton. Tennis. *Padel*.",
+          "body": "Table tennis and pickleball too.",
+          "photo": "../../assets/sportstage/sports/badminton.jpg"
+        },
+        {
+          "kicker": "Rally by rally",
+          "headline": "Tap a *score card*.",
+          "body": "One tap per rally. The app tracks who serves next."
+        },
+        {
+          "kicker": "Games and sets",
+          "headline": "Games, sets, *server*.",
+          "score": {
+            "a": "Side A",
+            "b": "Side B",
+            "sa": "20",
+            "sb": "19",
+            "note": "Illustrative score"
+          }
+        },
+        {
+          "kicker": "After the match",
+          "headline": "See *how* you won.",
+          "body": "Add point details to build your Performance Lab.",
+          "cta": "Follow for launch updates"
+        }
+      ],
+      "alt": "SportStage racket sports scoring reel: badminton, tennis, padel, table tennis and pickleball scored rally by rally, with server tracking and a Performance Lab.",
+      "caption": "A badminton score app that also does tennis, padel, table tennis and pickleball 🏸🎾🏓\n\nTap a score card for each rally. SportStage tracks the server, the games and the sets, then turns your point details into a Performance Lab.\n\nWhat's your sport? Drop the emoji 👇",
+      "hashtags": "#SportStage #BadmintonIndia #TableTennis #Padel #RacketSports"
+    },
+    {
+      "order": "130",
+      "kind": "STORIES",
+      "name": "box-or-turf",
+      "sport": "cricket",
+      "kicker": "This or that",
+      "headline": "Box cricket or *full ground*?",
+      "body": "Reply A or B 👇",
+      "list": [
+        "A · Box cricket",
+        "B · Full ground"
+      ],
+      "cta": "Reply to this story"
+    },
+    {
+      "order": "140",
+      "kind": "IMAGE",
+      "name": "table-tennis-rules",
+      "sport": "table-tennis",
+      "photo": "../../assets/sportstage/sports/table-tennis.jpg",
+      "kicker": "Table tennis rules",
+      "headline": "First to *11*. Serve every 2.",
+      "list": [
+        "Games to 11, win by 2",
+        "Serve switches every 2 points",
+        "At 10–10, serve switches every point"
+      ],
+      "cta": "Send to your TT partner",
+      "alt": "Table tennis rules: a paddle and ball. Games go to 11, win by two, serve switches every two points and every point at 10-10.",
+      "caption": "Table tennis rules in one post 🏓\n\n• Games to 11, you need a 2-point lead\n• Serve switches every 2 points\n• At 10–10, serve switches every point\n• Matches are best of 5 or 7 games\n\nOffice TT table or club league, SportStage keeps the score and the server. Tag your TT rival 👇",
+      "hashtags": "#SportStage #TableTennis #TableTennisIndia #PingPong #TTLife"
+    },
+    {
+      "order": "150",
+      "kind": "IMAGE",
+      "name": "tag-your-scorekeeper",
+      "sport": "multi",
+      "kicker": "Unsung heroes",
+      "headline": "Every team has *one* scorekeeper.",
+      "body": "They remember every over, every rally and every result. Tag yours.",
+      "cta": "Tag them 👇",
+      "alt": "SportStage graphic: every team has one scorekeeper. Tag yours.",
+      "caption": "Every team has that one person who keeps score 📋\n\nThey know the overs, the rallies, who served last and who still owes for the turf. This one's for them.\n\nTag your team's scorekeeper 👇 SportStage is the scoring app built for them (with an Undo button).",
+      "hashtags": "#SportStage #Cricket #Badminton #SportsCommunity #WeekendSports"
+    },
+    {
+      "order": "160",
+      "kind": "REELS",
+      "name": "tournament-in-one-app",
+      "sport": "cricket",
+      "scenes": [
+        {
+          "kicker": "Organisers",
+          "headline": "Your tournament in *five* chats?",
+          "body": "Registrations. Fixtures. Scores. Sponsors."
+        },
+        {
+          "kicker": "Organiser workspace",
+          "headline": "Put it in *one* place.",
+          "list": [
+            "Registrations",
+            "Fixture plan",
+            "Knockout bracket",
+            "Sponsors"
+          ]
+        },
+        {
+          "kicker": "Matchday",
+          "headline": "Results move the *bracket*.",
+          "bracket": true
+        },
+        {
+          "kicker": "Corporate · Society · Club",
+          "headline": "Your tournament. Your *stage*.",
+          "cta": "Follow for launch updates"
+        }
+      ],
+      "alt": "SportStage tournament management reel: registrations, fixture plan, knockout bracket and sponsors in one organiser workspace.",
+      "caption": "Running a cricket or badminton tournament out of five WhatsApp groups? 😵\n\nSportStage is a tournament management app that puts registrations, the fixture plan, the knockout bracket, live scores and sponsors in one organiser workspace.\n\nCorporate league, society tournament or club knockout: send this to your co-organiser 👇",
+      "hashtags": "#SportStage #TournamentManagement #CricketTournament #BadmintonTournament #CorporateCricket"
+    },
+    {
+      "order": "170",
+      "kind": "STORIES",
+      "name": "rate-your-smash",
+      "sport": "badminton",
+      "kicker": "Be honest",
+      "headline": "Rate your *smash*.",
+      "body": "1 = it barely clears the net. 10 = nobody returns it. Reply with your number.",
+      "cta": "Reply to this story"
+    },
+    {
+      "order": "180",
+      "kind": "IMAGE",
+      "name": "follow-the-score-live",
+      "sport": "badminton",
+      "kicker": "Live score link",
+      "headline": "Can't make it? Follow the score *live*.",
+      "score": {
+        "a": "Side A",
+        "b": "Side B",
+        "sa": "11",
+        "sb": "9",
+        "note": "Illustrative score"
+      },
+      "body": "Share one match link and everyone follows point by point.",
+      "cta": "Send to your squad",
+      "alt": "Live score link: an illustrative badminton score of 11 to 9 that friends can follow point by point from a shared SportStage match link.",
+      "caption": "Live scores for your local match, not just the pros 📲\n\nShare one SportStage match link and parents, teammates and friends who couldn't make it follow along point by point: cricket, badminton and more.\n\nWho would you send your next live score to? Tag them 👇",
+      "hashtags": "#SportStage #LiveScore #LocalSports #Badminton #CricketLovers"
+    }
+  ]
+}

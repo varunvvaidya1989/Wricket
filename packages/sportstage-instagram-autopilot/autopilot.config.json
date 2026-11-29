@@ -1,0 +1,32 @@
+{
+  "timeZone": "Asia/Kolkata",
+  "slots": [
+    { "days": ["mon", "wed", "fri"], "time": "19:00" },
+    { "days": ["tue", "thu"], "time": "20:30" },
+    { "days": ["sat", "sun"], "time": "10:00" }
+  ],
+  "graceHours": 6,
+  "maxHashtags": 5,
+  "hashtags": "#SportStage #ScoringApp #SportsIndia",
+  "captions": {
+    "IMAGE": [
+      "Matchday on SportStage, the sports scoring app for cricket, badminton, tennis, padel, table tennis and pickleball. Tag your team 👇",
+      "Start it. Score it. Share it. Who are you playing this weekend? 👇"
+    ],
+    "CAROUSEL": [
+      "Swipe through matchday on SportStage, then save this for your next game."
+    ],
+    "REELS": [
+      "Matchday, scored on SportStage 🏏🏸 Which sport is next for you? 👇"
+    ],
+    "STORIES": [""]
+  },
+  "storage": {
+    "bucket": "marketing-media",
+    "prefix": "instagram"
+  },
+  "instagram": {
+    "host": "graph.instagram.com",
+    "version": "v23.0"
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "how_to_use": [
+    "Instagram search matches keywords in the caption, on-image text, alt text, and the account name and bio. Put ONE primary keyword phrase in the first line of the caption, in the headline on the image and in the alt text.",
+    "Use at most 5 hashtags (Instagram's cap): #SportStage + 2 niche tags (where you can rank) + 2 broad tags (discovery).",
+    "Write keywords the way people search: 'cricket scoring app', 'badminton rules', not '#ScoringAppForCricketLovers2026'.",
+    "Re-check tag sizes in the Instagram search tab every month or two; swap tags that are empty or flooded with spam."
+  ],
+  "profile": {
+    "name_field": "SportStage | Sports Scoring App",
+    "bio": "Score cricket, badminton, tennis, padel, table tennis & pickleball 🏏🏸🎾\nLive scores · Tournaments · Stats\n👇 Follow for launch updates"
+  },
+  "clusters": {
+    "cricket": {
+      "primary": ["cricket scoring app", "box cricket", "turf cricket", "gully cricket", "live cricket score", "cricket scorecard"],
+      "hashtags_niche": ["#BoxCricket", "#TurfCricket", "#GullyCricket", "#CricketScoring", "#ClubCricket", "#CorporateCricket"],
+      "hashtags_broad": ["#CricketIndia", "#Cricket", "#CricketLovers"]
+    },
+    "badminton": {
+      "primary": ["badminton score app", "badminton rules", "badminton scoring", "badminton tournament"],
+      "hashtags_niche": ["#BadmintonRules", "#BadmintonIndia", "#BadmintonTournament"],
+      "hashtags_broad": ["#Badminton", "#BadmintonLovers"]
+    },
+    "pickleball": {
+      "primary": ["pickleball scoring", "pickleball rules", "pickleball India"],
+      "hashtags_niche": ["#PickleballIndia", "#PickleballRules"],
+      "hashtags_broad": ["#Pickleball", "#PickleballLife"]
+    },
+    "padel": {
+      "primary": ["padel scoring", "padel India", "padel for beginners"],
+      "hashtags_niche": ["#PadelIndia", "#PadelTennis"],
+      "hashtags_broad": ["#Padel", "#PadelLife"]
+    },
+    "table_tennis": {
+      "primary": ["table tennis rules", "table tennis scoring", "ping pong"],
+      "hashtags_niche": ["#TableTennisIndia", "#TTLife"],
+      "hashtags_broad": ["#TableTennis", "#PingPong"]
+    },
+    "organisers": {
+      "primary": ["tournament management app", "cricket tournament", "corporate cricket", "society tournament", "knockout bracket"],
+      "hashtags_niche": ["#TournamentManagement", "#CricketTournament", "#BadmintonTournament", "#CorporateCricket"],
+      "hashtags_broad": ["#LocalSports", "#SportsCommunity"]
+    },
+    "brand_and_general": {
+      "primary": ["sports scoring app", "live score", "scoring app", "weekend sports"],
+      "hashtags_niche": ["#ScoringApp", "#LiveScore", "#RacketSports"],
+      "hashtags_broad": ["#SportsIndia", "#WeekendSports"]
+    }
+  },
+  "local_seo": {
+    "note": "Add a location (locationId in a <name>.json sidecar) and, now and then, a city line in the caption, e.g. 'Playing box cricket in Pune or Bengaluru?'. Use cities where you actually have players.",
+    "cities": ["Mumbai", "Pune", "Bengaluru", "Delhi NCR", "Hyderabad", "Chennai", "Ahmedabad", "Kolkata"]
+  }
+}

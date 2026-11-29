@@ -1,0 +1,9 @@
+Cricket scoring app for box cricket, turf cricket and gully matches 🏏
+
+No more scorebook arguments at the turf. Score ball by ball on SportStage: runs, wickets, wides, no-balls and overs, with Undo for the wrong tap.
+
+When the last over ends, share the match link with the whole team.
+
+Save this for your next turf booking and tag your opening partner 👇
+
+#SportStage #BoxCricket #TurfCricket #CricketScoring #CricketLovers

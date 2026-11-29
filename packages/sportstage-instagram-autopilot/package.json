@@ -1,0 +1,23 @@
+{
+  "name": "sportstage-instagram-autopilot",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Automated SportStage Instagram marketing: drop photos and videos into media/, they are published to Instagram on a schedule.",
+  "type": "module",
+  "engines": {
+    "node": ">=20.12"
+  },
+  "scripts": {
+    "render": "node content/render.mjs",
+    "plan": "node src/cli.mjs plan",
+    "run": "node src/cli.mjs run",
+    "dry-run": "node src/cli.mjs run --dry-run",
+    "post": "node src/cli.mjs post",
+    "check": "node src/cli.mjs check",
+    "refresh-token": "node src/cli.mjs refresh-token",
+    "test": "node --test test/"
+  },
+  "devDependencies": {
+    "mp4-muxer": "^5.2.2"
+  }
+}

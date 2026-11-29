@@ -1,0 +1,65 @@
+name: Instagram autopilot
+
+# Publishes the next item from packages/sportstage-instagram-autopilot/media when a posting
+# slot in autopilot.config.json is due, then commits the published-state file.
+# Cron times are UTC and match the default IST slots (19:00 Mon/Wed/Fri, 20:30 Tue/Thu,
+# 10:00 Sat/Sun), each with a backup run in case GitHub delays or drops a scheduled run.
+# If you change the slots, update these lines too.
+on:
+  schedule:
+    - cron: '35 13 * * 1,3,5'
+    - cron: '35 15 * * 1,3,5'
+    - cron: '5 15 * * 2,4'
+    - cron: '5 17 * * 2,4'
+    - cron: '35 4 * * 0,6'
+    - cron: '35 6 * * 0,6'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Show what would be posted without publishing
+        type: boolean
+        default: true
+
+concurrency:
+  group: instagram-autopilot
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: packages/sportstage-instagram-autopilot
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Test
+        run: node --test test/
+
+      - name: Publish due post
+        env:
+          IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+          IG_USER_ID: ${{ secrets.IG_USER_ID }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          MEDIA_BASE_URL: ${{ secrets.MEDIA_BASE_URL }}
+        run: node src/cli.mjs run ${{ inputs.dry_run && '--dry-run' || '' }}
+
+      - name: Record published state
+        run: |
+          if [ -n "$(git status --porcelain state)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add state
+            git commit -m "Record Instagram autopilot post"
+            git pull --rebase
+            git push
+          fi
