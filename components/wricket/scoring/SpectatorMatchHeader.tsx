@@ -11,10 +11,16 @@ import { matchStatus } from '@/lib/wricket/presentation/status';
 import { formatOver } from '@/lib/wricket/domain/scoring';
 import type { CloudLiveMatch } from '@/lib/supabase/liveMatchApi';
 
-export function SpectatorMatchHeader({ match, result }: { match: CloudLiveMatch; result: string }) {
+/**
+ * Score panel above the match tabs. `compact` (live video on screen, whose
+ * score bar already carries the detail) shrinks it to one line so the tabs
+ * stay near the top.
+ */
+export function SpectatorMatchHeader({ match, result, compact = false }: { match: CloudLiveMatch; result: string; compact?: boolean }) {
   const team = match.innings?.battingTeamId === match.teamB.id ? match.teamB : match.teamA;
   const terminal = matchStatus(match.status).terminal;
   const overs = Number(match.rules.oversPerInnings ?? 0);
+  if (compact) return <CompactHeader match={match} result={result} terminal={terminal} overs={overs} />;
   if (terminal) return <View style={[styles.header, { backgroundColor: '#292719', paddingVertical: 20 }]}>
     <StatusBadge status={match.status} />
     <Text variant="h1" style={{ color: colors.gold, marginTop: 14, marginBottom: 18 }}>{result}</Text>
@@ -50,4 +56,31 @@ export function SpectatorMatchHeader({ match, result }: { match: CloudLiveMatch;
     <Text variant="h3" style={{ marginTop: 16 }}>Waiting for play to begin</Text>
   </View>;
 }
-const styles = StyleSheet.create({ header: { paddingHorizontal: 18, paddingVertical: 13, borderBottomWidth: 1, borderColor: colors.border, overflow: 'hidden' }, row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 } });
+function CompactHeader({ match, result, terminal, overs }: { match: CloudLiveMatch; result: string; terminal: boolean; overs: number }) {
+  if (terminal || !match.innings) {
+    return <View style={[styles.compact, styles.row]} accessibilityRole="summary">
+      <StatusBadge status={match.status} />
+      <Text variant="caption" numberOfLines={1} style={[{ flex: 1, textAlign: 'right' }, terminal && { color: colors.gold }]}>{terminal ? result : 'Waiting for play to begin'}</Text>
+    </View>;
+  }
+  const team = match.innings.battingTeamId === match.teamB.id ? match.teamB : match.teamA;
+  const legal = match.score.legalBalls;
+  const crr = legal ? (match.score.runs * 6) / legal : 0;
+  const target = match.innings.target;
+  const need = target ? Math.max(0, target - match.score.runs) : undefined;
+  const ballsLeft = overs ? Math.max(0, overs * 6 - legal) : 0;
+  const context = need !== undefined
+    ? need === 0 ? 'Target reached' : `Need ${need}${overs ? ` from ${ballsLeft}` : ''}`
+    : `CRR ${crr.toFixed(2)}`;
+  return <View style={[styles.compact, styles.row]} accessible accessibilityRole="summary"
+    accessibilityLabel={`${team.name} ${match.score.runs} for ${match.score.wickets} after ${formatOver(legal)} overs. ${context}.`}>
+    <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, flexShrink: 1 }}>
+      <Text variant="bodyStrong" numberOfLines={1} style={{ flexShrink: 1 }}>{team.shortName}</Text>
+      <Text variant="h3" style={{ fontVariant: ['tabular-nums'] }}>{match.score.runs}-{match.score.wickets}</Text>
+      <Text variant="mono" tone="muted">({formatOver(legal)}{overs ? `/${overs}` : ''})</Text>
+    </View>
+    <Text variant="caption" numberOfLines={1} style={{ color: need !== undefined ? colors.gold : colors.textMuted }}>{context}</Text>
+  </View>;
+}
+
+const styles = StyleSheet.create({ compact: { paddingHorizontal: 18, paddingVertical: 8, borderBottomWidth: 1, borderColor: colors.border, backgroundColor: colors.bg }, header: { paddingHorizontal: 18, paddingVertical: 13, borderBottomWidth: 1, borderColor: colors.border, overflow: 'hidden' }, row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 } });

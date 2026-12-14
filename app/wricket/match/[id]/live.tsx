@@ -29,8 +29,9 @@ import { BroadcastCentre } from '@/components/wricket/broadcast/BroadcastGraphic
 import { ballsFromCommentary } from '@/lib/wricket/presentation/broadcast';
 import { testMatchSituation } from '@/lib/wricket/domain/test-match';
 import { StreamPlayer } from '@/components/streaming/StreamPlayer';
-import { scoreBugSnapshot, watchLink } from '@/components/streaming/streamViewModel';
-import { isLiveVideoEnabled, type MatchStream } from '@/lib/streaming/contract';
+import { scoreBugSnapshot } from '@/components/streaming/streamViewModel';
+import { WatchVideoCard } from '@/components/streaming/WatchVideoCard';
+import { isLiveVideoEnabled } from '@/lib/streaming/contract';
 import { useMatchStream } from '@/lib/streaming/useMatchStream';
 
 type FeedTab = 'summary' | 'squads' | 'commentary' | 'scorecard' | 'insights';
@@ -139,6 +140,9 @@ export default function CloudLiveMatchScreen() {
 
   const scorecard = useMemo(() => match ? buildCompleteScorecard(match) : null, [match]);
   const liveVideo = useMatchStream(id);
+  const videoAvailable = isLiveVideoEnabled() && Boolean(liveVideo.stream);
+  const videoClosed = videoAvailable && closedStreamId === liveVideo.stream?.id;
+  const videoOnScreen = videoAvailable && !videoClosed;
   const streamScore = useMemo(() => liveVideo.stream && match ? scoreBugSnapshot(match) : undefined, [liveVideo.stream, match]);
   if (loading && !match) return <Screen padded={false}><Stack.Screen options={{ headerShown: false }} /><WricketHeader title="Match" backTo="/wricket/live" /><SportStageLoader message="Connecting to the live feed" detail="Tuning into score, commentary, and match signals" /></Screen>;
   if (!match) {
@@ -157,10 +161,9 @@ export default function CloudLiveMatchScreen() {
       <Stack.Screen options={{ headerShown: false }} /><WricketHeader title={`${match.teamA.shortName} vs ${match.teamB.shortName}`} backTo="/wricket/live">
         <Pressable accessibilityRole="button" accessibilityLabel="Share match" onPress={() => setShareOpen(true)} style={{ minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' }}><DesignIcon name="share" /></Pressable>
       </WricketHeader>
-      {isLiveVideoEnabled() && liveVideo.stream ? (closedStreamId === liveVideo.stream.id
-        ? <ReopenVideo stream={liveVideo.stream} onOpen={() => setClosedStreamId(undefined)} />
-        : <StreamPlayer stream={liveVideo.stream} score={streamScore} onRetry={liveVideo.reload} onClose={() => setClosedStreamId(liveVideo.stream?.id)} />) : null}
-      <SpectatorMatchHeader match={match} result={spectatorResult(match)} />
+      {videoOnScreen && liveVideo.stream ? <StreamPlayer stream={liveVideo.stream} score={streamScore} onRetry={liveVideo.reload} onClose={() => setClosedStreamId(liveVideo.stream?.id)} /> : null}
+      <SpectatorMatchHeader match={match} result={spectatorResult(match)} compact={videoOnScreen} />
+      {videoClosed ? <WatchVideoCard stream={liveVideo.stream} onPress={() => setClosedStreamId(undefined)} style={styles.reopenVideo} /> : null}
       <View style={styles.stickyHeader}>
         {(realtimeError || error) && <Card style={{ borderColor: colors.danger }}>
           <Text variant="caption" accessibilityRole="alert">Updates interrupted. Showing the last received score.</Text>
@@ -875,7 +878,7 @@ function SkeletonRows() {
 }
 
 const styles = StyleSheet.create({
-  reopenVideo: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', marginHorizontal: 18, marginTop: 10, paddingHorizontal: 14, borderRadius: 999, backgroundColor: colors.accent, borderWidth: 1, borderColor: colors.accentInk },
+  reopenVideo: { marginHorizontal: 18, marginTop: 10, marginBottom: 2 },
   stickyHeader: {
     paddingHorizontal: 0,
     paddingTop: 0,
@@ -1016,13 +1019,3 @@ const styles = StyleSheet.create({
     borderRadius: 5,
   },
 });
-
-/** Shown after the viewer closes the video: one tap brings it back. */
-function ReopenVideo({ stream, onOpen }: { stream: MatchStream; onOpen: () => void }) {
-  const link = watchLink(stream);
-  if (!link) return null;
-  return <Pressable accessibilityRole="button" accessibilityLabel={link.accessibilityLabel} onPress={onOpen}
-    style={({ pressed }) => [styles.reopenVideo, pressed && { opacity: 0.8 }]}>
-    <Text variant="caption" style={{ color: colors.accentInk }}>▶ {link.label}</Text>
-  </Pressable>;
-}
