@@ -61,7 +61,11 @@ export type StreamErrorCode =
   | 'PROVIDER_UNAVAILABLE'
   | 'MINUTES_BUDGET_EXCEEDED';
 
-/** Publisher quality profiles (plan §4). 2-second keyframes for LL-HLS and YouTube later. */
+/**
+ * Publisher quality profiles (plan §4). 4-second keyframes: Cloudflare ends ingest
+ * (ERR_GOP_OUT_OF_RANGE) outside 2-8 s and recommends 4 s; exactly 2 s let encoder
+ * jitter fall below the limit. YouTube accepts up to 4 s.
+ */
 export type QualityProfileId = 'STANDARD' | 'DATA_SAVER' | 'EMERGENCY';
 export interface QualityProfile {
   id: QualityProfileId;
@@ -77,9 +81,9 @@ export interface QualityProfile {
 }
 
 export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfile> = {
-  STANDARD: { id: 'STANDARD', label: 'Standard 720p', width: 1280, height: 720, fps: 30, videoBitrate: 2_500_000, minVideoBitrate: 1_500_000, maxVideoBitrate: 3_500_000, audioBitrate: 128_000, keyframeIntervalSeconds: 2 },
-  DATA_SAVER: { id: 'DATA_SAVER', label: 'Data saver 480p', width: 854, height: 480, fps: 30, videoBitrate: 1_200_000, minVideoBitrate: 700_000, maxVideoBitrate: 1_600_000, audioBitrate: 96_000, keyframeIntervalSeconds: 2 },
-  EMERGENCY: { id: 'EMERGENCY', label: 'Emergency 360p', width: 640, height: 360, fps: 25, videoBitrate: 600_000, minVideoBitrate: 400_000, maxVideoBitrate: 800_000, audioBitrate: 64_000, keyframeIntervalSeconds: 2 },
+  STANDARD: { id: 'STANDARD', label: 'Standard 720p', width: 1280, height: 720, fps: 30, videoBitrate: 2_500_000, minVideoBitrate: 1_500_000, maxVideoBitrate: 3_500_000, audioBitrate: 128_000, keyframeIntervalSeconds: 4 },
+  DATA_SAVER: { id: 'DATA_SAVER', label: 'Data saver 480p', width: 854, height: 480, fps: 30, videoBitrate: 1_200_000, minVideoBitrate: 700_000, maxVideoBitrate: 1_600_000, audioBitrate: 96_000, keyframeIntervalSeconds: 4 },
+  EMERGENCY: { id: 'EMERGENCY', label: 'Emergency 360p', width: 640, height: 360, fps: 25, videoBitrate: 600_000, minVideoBitrate: 400_000, maxVideoBitrate: 800_000, audioBitrate: 64_000, keyframeIntervalSeconds: 4 },
 };
 
 /** Safety limits (plan §7). */

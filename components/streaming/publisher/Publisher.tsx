@@ -36,12 +36,6 @@ const AUDIO_SAMPLE_RATE = 44_100;
 /** Library defaults to 5 attempts with escalating backoff; the app enforces the overall grace window. */
 const NATIVE_RECONNECT_ATTEMPTS = 5;
 const NATIVE_RECONNECT_BACKOFF_MS = 2_000;
-/**
- * Cloudflare ends ingest with ERR_GOP_OUT_OF_RANGE when keyframes are too far
- * apart. Android encoders don't always honour iFrameInterval, and the library
- * drops queued video when the upload falls behind, so ask for one ourselves.
- */
-const KEYFRAME_HEARTBEAT_MS = 2_000;
 
 function prepare(view: RtmpPublisherViewMethods, profile: QualityProfile): boolean {
   const rotation = view.getCameraOrientation();
@@ -82,18 +76,6 @@ export function Publisher({ ref, profile, onEvent, notificationText, style }: Pu
       emit({ type: 'error', code: 'START', message: 'The camera could not start. Close other camera apps and try again.' });
     }
   }), [initialProfile]);
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      try {
-        const instance = view.current;
-        if (instance?.isStreaming()) instance.requestKeyFrame();
-      } catch {
-        // The native view may be tearing down.
-      }
-    }, KEYFRAME_HEARTBEAT_MS);
-    return () => clearInterval(timer);
-  }, []);
 
   useEffect(() => () => {
     const instance = view.current;
@@ -188,7 +170,9 @@ export function Publisher({ ref, profile, onEvent, notificationText, style }: Pu
       thermalWarningThreshold="moderate"
       audioSource="camcorder"
       noiseSuppression={false}
-      autoRotateStream
+      // The screen is locked to landscape, so the picture is already level; the
+      // library's auto-rotate (made for upright-locked apps) would turn it sideways.
+      autoRotateStream={false}
       streamMode="quality"
       foregroundServiceTitle="SportStage is live"
       foregroundServiceText={notificationText ?? 'Streaming this match'}
