@@ -101,3 +101,10 @@ export function scoreBugAccessibilityLabel(snapshot: ScoreBugSnapshot): string {
   const over = snapshot.balls.length ? ` This over: ${snapshot.balls.map(ball => ball.tone === 'dot' ? 'dot' : ball.label).join(', ')}.` : '';
   return `Score on video: ${snapshot.batting} ${snapshot.runs} for ${snapshot.wickets} after ${snapshot.overs} overs, versus ${snapshot.bowling}.${over}`;
 }
+
+/** "Watch live" / "Watch replay" entry for match screens; undefined when there is nothing to watch. */
+export function watchLink(stream: Pick<MatchStream, 'status' | 'replayUrl'> | undefined): { label: string; accessibilityLabel: string } | undefined {
+  if (hasLiveVideo(stream)) return { label: 'Watch live', accessibilityLabel: 'Watch the live video of this match' };
+  if (stream?.status === 'ENDED' && stream.replayUrl) return { label: 'Watch replay', accessibilityLabel: 'Watch the replay of this match' };
+  return undefined;
+}

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { MatchStream } from '@/lib/streaming/contract';
 import type { CloudLiveMatch, CloudMatchEvent } from '@/lib/supabase/liveMatchApi';
 
-import { hasLiveVideo, scoreBugAccessibilityLabel, scoreBugSnapshot, streamViewState } from './streamViewModel';
+import { hasLiveVideo, scoreBugAccessibilityLabel, scoreBugSnapshot, streamViewState, watchLink } from './streamViewModel';
 
 const stream = (overrides: Partial<MatchStream>): MatchStream => ({
   id: 's1', matchId: 'm1', sport: 'CRICKET', status: 'LIVE', visibility: 'PUBLIC', createdAt: '2026-12-14T10:00:00Z',
@@ -77,5 +77,21 @@ describe('scoreBugSnapshot', () => {
   it('changes its key when the score changes and is absent before the first innings', () => {
     expect(scoreBugSnapshot(match())!.key).not.toBe(scoreBugSnapshot(match({ score: { runs: 43, wickets: 2, legalBalls: 21, latestSequence: 6 } }))!.key);
     expect(scoreBugSnapshot(match({ innings: null }))).toBeUndefined();
+  });
+});
+
+describe('watchLink', () => {
+  it('offers the live video while on air or reconnecting', () => {
+    expect(watchLink({ status: 'LIVE' })?.label).toBe('Watch live');
+    expect(watchLink({ status: 'RECONNECTING' })?.label).toBe('Watch live');
+  });
+  it('offers the replay only once an ended stream has a recording', () => {
+    expect(watchLink({ status: 'ENDED', replayUrl: 'https://example.com/r.m3u8' })?.label).toBe('Watch replay');
+    expect(watchLink({ status: 'ENDED' })).toBeUndefined();
+  });
+  it('offers nothing before going live, after a failure or without a stream', () => {
+    expect(watchLink({ status: 'CREATED' })).toBeUndefined();
+    expect(watchLink({ status: 'FAILED', replayUrl: 'https://example.com/r.m3u8' })).toBeUndefined();
+    expect(watchLink(undefined)).toBeUndefined();
   });
 });

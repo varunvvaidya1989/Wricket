@@ -24,6 +24,7 @@ import { formatOver } from '@/lib/wricket/domain/scoring';
 import { MatchMvpSection } from '@/components/wricket/mvp/MatchMvpSection';
 import { WricketHeader } from '@/components/wricket/ui/WricketHeader';
 import { DesignIcon } from '@/components/wricket/ui/DesignIcon';
+import { WatchLiveButton } from '@/components/streaming/WatchLiveButton';
 
 interface InningsView {
   innings: Innings;
@@ -114,6 +115,7 @@ export default function ScorecardScreen() {
           <Text variant="caption" tone="muted" style={{ marginTop: 4 }}>
             {teamA.name} vs {teamB.name}
           </Text>
+          <WatchLiveButton matchId={match.id} style={{ marginTop: spacing.md }} />
         </View>
 
         {views.length > 1 && (

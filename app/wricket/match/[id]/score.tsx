@@ -37,6 +37,7 @@ import { configuredScoringUiVersion, pinnedScoringUiVersion, type ScoringUiVersi
 import { ScoringInputDeck } from '@/components/wricket/scoring/ScoringInputDeck';
 import { createScoringGate, restoredInputMode, SCORING_INPUT_KEY, type ScoringInputMode } from '@/lib/wricket/presentation/scoringInput';
 import { DesignIcon } from '@/components/wricket/ui/DesignIcon';
+import { WatchLiveButton } from '@/components/streaming/WatchLiveButton';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { colors, fonts } from '@/lib/wricket/presentation/design';
 import { spacing, radius } from '@/lib/theme/spacing';
@@ -1134,6 +1135,7 @@ export default function ScoreScreen() {
 
       <ScrollView style={styles.scoringWorkspace} contentContainerStyle={{ paddingBottom: 18 }} keyboardShouldPersistTaps="handled">
         <View style={styles.scoringContent}>
+      <WatchLiveButton matchId={match.id} />
       {isUuid(match.id) && (
         <Pressable
           accessibilityRole="button"
