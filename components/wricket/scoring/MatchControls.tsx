@@ -8,6 +8,8 @@ import { colors, fonts } from '@/lib/wricket/presentation/design';
 import { formatOver } from '@/lib/wricket/domain/scoring';
 import type { ScoreAdjustmentKind } from '@/lib/wricket/domain/types';
 import type { MatchAbandonmentResolution } from '@/lib/wricket/app/innings-flow';
+import { isLiveVideoEnabled } from '@/lib/streaming/contract';
+import { GoLiveEntry } from '@/components/streaming/publisher/GoLiveEntry';
 
 export type MatchControlCommand =
   | { type: 'ADJUST'; kind: ScoreAdjustmentKind; runs: number }
@@ -47,7 +49,8 @@ export function MatchControls({ visible, saving, error, onClose, onScorecard, on
     {page === 'home' ? <>
       <View><Text variant="overline" tone="muted">INNINGS {innings} · {teamName} BATTING</Text><View style={{ marginTop: 8 }}><Heading title="Match controls." detail="Use these actions when play cannot be recorded as a regular delivery." /></View></View>
       <Card><Summary label="Current score" value={`${runs}/${wickets} · ${formatOver(legalBalls)} ov`} /><Text style={{ fontSize: 9, color: colors.textMuted, marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderColor: colors.border }}>Routine runs, extras and wickets stay on the scoring screen.</Text></Card>
-      <View><ControlRow title="Penalty / bonus runs" detail="Adjust the total without recording a ball" icon="plus" onPress={() => setPage('adjust')} /><ControlRow title="Retire a batter" detail="Retired hurt or retired out" icon="users" onPress={() => setPage('retire')} /><ControlRow title="View current scorecard" detail="Review the innings before a decision" icon="chart" onPress={onScorecard} /></View>
+      <View><ControlRow title="Penalty / bonus runs" detail="Adjust the total without recording a ball" icon="plus" onPress={() => setPage('adjust')} /><ControlRow title="Retire a batter" detail="Retired hurt or retired out" icon="users" onPress={() => setPage('retire')} /><ControlRow title="View current scorecard" detail="Review the innings before a decision" icon="chart" onPress={onScorecard} />
+        {isLiveVideoEnabled() ? <GoLiveEntry onOpen={onClose} render={open => <ControlRow title="Go live" detail="Stream this match from this phone's camera" icon="share" onPress={open} />} /> : null}</View>
       <Text variant="overline" tone="muted">INNINGS CONTROL</Text><ControlRow title="End innings early" detail="Close this innings before its automatic limit" icon="flag" color={colors.gold} onPress={() => setPage('innings')} />
       <Text variant="overline" tone="muted">MATCH CONTROL</Text><ControlRow title="End match exceptionally" detail="Walkover, no result, or cancellation" icon="info" color={colors.danger} onPress={() => setPage('end')} />
       <Note>Ending the match cannot be undone. Review the outcome before confirming.</Note>

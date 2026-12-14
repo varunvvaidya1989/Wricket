@@ -16,6 +16,8 @@ import { CricketMatchCard } from '@/components/wricket/ui/CricketMatchCard';
 import { Button } from '@/components/wricket/ui/Button';
 import { MyCricketTasks } from '@/components/wricket/my-wricket/MyCricketTasks';
 import { colors } from '@/lib/wricket/presentation/design';
+import { LiveVideoBadge } from '@/components/streaming/LiveVideoBadge';
+import { useLiveVideoMatchIds } from '@/lib/streaming/useMatchStream';
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -84,6 +86,7 @@ export default function HomeScreen() {
   const loadedMatchIds = useMemo(() => matches.map(match => match.id), [matches]);
   const loadedMatchIdsKey = loadedMatchIds.join(',');
   useEffect(() => liveMatchApi.subscribeLoaded(loadedMatchIds, refreshLoadedMatch), [loadedMatchIdsKey, refreshLoadedMatch]); // eslint-disable-line react-hooks/exhaustive-deps
+  const liveVideoMatchIds = useLiveVideoMatchIds(loadedMatchIds);
   useEffect(() => () => {
     updateTimersRef.current.forEach(timer => clearTimeout(timer));
     updateTimersRef.current.clear();
@@ -109,7 +112,9 @@ export default function HomeScreen() {
       </View> : null}
       <SectionHeading title="Live now" />
       {loading && !matches.length ? <SportStageLoader variant="compact" message="Finding live cricket" detail="" /> : null}
-      {matches.map(match => <CricketMatchCard key={match.id} match={match} onPress={() => openMatch(match.id)} />)}
+      {matches.map(match => liveVideoMatchIds.has(match.id)
+        ? <View key={match.id}><CricketMatchCard match={match} onPress={() => openMatch(match.id)} /><LiveVideoBadge style={styles.videoBadge} /></View>
+        : <CricketMatchCard key={match.id} match={match} onPress={() => openMatch(match.id)} />)}
       {!loading && !matches.length && !error ? <StateNotice title="The field is quiet." detail="Live matches will appear here when play begins." /> : null}
       {error ? <StateNotice error title="Live scores are unavailable" detail={error} action={{ label: 'Try again', onPress: () => void load() }} /> : null}
       {hasMore ? <Button title="More matches" variant="secondary" loading={loadingMore} onPress={() => void loadMore()} /> : null}
@@ -121,5 +126,6 @@ export default function HomeScreen() {
 }
 const styles = StyleSheet.create({
   content: { paddingHorizontal: 18, paddingTop: 19, paddingBottom: 30, gap: 14 },
+  videoBadge: { position: 'absolute', top: -8, right: 14 },
   primary: { minHeight: 46, borderRadius: 10, paddingVertical: 13, paddingHorizontal: 15, flexDirection: 'row', gap: 9, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.accent },
 });

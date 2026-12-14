@@ -28,6 +28,10 @@ import { formatOver } from '@/lib/wricket/domain/scoring';
 import { BroadcastCentre } from '@/components/wricket/broadcast/BroadcastGraphics';
 import { ballsFromCommentary } from '@/lib/wricket/presentation/broadcast';
 import { testMatchSituation } from '@/lib/wricket/domain/test-match';
+import { StreamPlayer } from '@/components/streaming/StreamPlayer';
+import { scoreBugSnapshot } from '@/components/streaming/streamViewModel';
+import { isLiveVideoEnabled } from '@/lib/streaming/contract';
+import { useMatchStream } from '@/lib/streaming/useMatchStream';
 
 type FeedTab = 'summary' | 'squads' | 'commentary' | 'scorecard' | 'insights';
 const FEED_TABS: { id: FeedTab; label: string }[] = [
@@ -132,6 +136,8 @@ export default function CloudLiveMatchScreen() {
   }, [load]);
 
   const scorecard = useMemo(() => match ? buildCompleteScorecard(match) : null, [match]);
+  const liveVideo = useMatchStream(id);
+  const streamScore = useMemo(() => liveVideo.stream && match ? scoreBugSnapshot(match) : undefined, [liveVideo.stream, match]);
   if (loading && !match) return <Screen padded={false}><Stack.Screen options={{ headerShown: false }} /><WricketHeader title="Match" backTo="/wricket/live" /><SportStageLoader message="Connecting to the live feed" detail="Tuning into score, commentary, and match signals" /></Screen>;
   if (!match) {
     return <Screen><Stack.Screen options={{ headerShown: false }} /><WricketHeader title="Match" backTo="/wricket/live" /><View style={styles.centered}>
@@ -149,6 +155,7 @@ export default function CloudLiveMatchScreen() {
       <Stack.Screen options={{ headerShown: false }} /><WricketHeader title={`${match.teamA.shortName} vs ${match.teamB.shortName}`} backTo="/wricket/live">
         <Pressable accessibilityRole="button" accessibilityLabel="Share match" onPress={() => setShareOpen(true)} style={{ minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' }}><DesignIcon name="share" /></Pressable>
       </WricketHeader>
+      {isLiveVideoEnabled() && liveVideo.stream ? <StreamPlayer stream={liveVideo.stream} score={streamScore} onRetry={liveVideo.reload} /> : null}
       <SpectatorMatchHeader match={match} result={spectatorResult(match)} />
       <View style={styles.stickyHeader}>
         {(realtimeError || error) && <Card style={{ borderColor: colors.danger }}>

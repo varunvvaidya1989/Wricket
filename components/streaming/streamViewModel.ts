@@ -1,0 +1,103 @@
+import type { MatchStream } from '@/lib/streaming/contract';
+import type { CloudLiveMatch } from '@/lib/supabase/liveMatchApi';
+import { ballToken, ballsFromCommentary, currentOver, oversText, type BallTone } from '@/lib/wricket/presentation/broadcast';
+
+/** Pure mappings behind the live video UI, kept apart from React so they can be tested. */
+
+export type StreamViewKind = 'starting' | 'live' | 'reconnecting' | 'ended' | 'replay' | 'unavailable';
+
+export interface StreamViewState {
+  kind: StreamViewKind;
+  /** HLS URL to load. Set for live, reconnecting (keeps the last frame) and replay. */
+  source?: string;
+  /** Message shown over or instead of the video. */
+  title?: string;
+  detail?: string;
+  /** Whether a Retry action makes sense. */
+  retry: boolean;
+  /** Score overlay only on the live picture; a replay is not in sync with the current score. */
+  showScoreBug: boolean;
+  /** Short label for the top-left video badge. */
+  badge: string;
+}
+
+export interface StreamViewInput {
+  /** The player reported an error for the current source. */
+  playerError?: boolean;
+  /** False on a web browser that cannot play HLS natively. */
+  hlsSupported?: boolean;
+}
+
+const UNSUPPORTED_DETAIL = 'This browser cannot play live video. Open SportStage on your phone or use Safari.';
+
+/** Maps a stream row and the player's health to what the viewer sees. */
+export function streamViewState(stream: MatchStream, input: StreamViewInput = {}): StreamViewState {
+  const { playerError = false, hlsSupported = true } = input;
+  const unavailable = (detail = 'The video could not be loaded.'): StreamViewState => ({
+    kind: 'unavailable', title: 'Video unavailable', detail, retry: hlsSupported, showScoreBug: false, badge: 'VIDEO',
+  });
+  switch (stream.status) {
+    case 'CREATED':
+      return { kind: 'starting', title: 'Starting soon', detail: 'The video will appear here when the stream goes live.', retry: false, showScoreBug: false, badge: 'UPCOMING' };
+    case 'LIVE':
+      if (!stream.playbackUrl) return { kind: 'starting', title: 'Starting soon', detail: 'Connecting to the stream…', retry: false, showScoreBug: false, badge: 'UPCOMING' };
+      if (!hlsSupported) return unavailable(UNSUPPORTED_DETAIL);
+      if (playerError) return unavailable();
+      return { kind: 'live', source: stream.playbackUrl, retry: false, showScoreBug: true, badge: 'LIVE' };
+    case 'RECONNECTING':
+      // Keep the player mounted so the last frame stays; a player error here is expected while the feed is down.
+      return {
+        kind: 'reconnecting', source: hlsSupported ? stream.playbackUrl : undefined, title: 'Reconnecting…',
+        detail: 'The camera lost its connection. The video resumes automatically.', retry: false, showScoreBug: hlsSupported && Boolean(stream.playbackUrl), badge: 'LIVE',
+      };
+    case 'ENDED':
+      if (stream.replayUrl) {
+        if (!hlsSupported) return unavailable(UNSUPPORTED_DETAIL);
+        if (playerError) return unavailable('The replay could not be loaded.');
+        return { kind: 'replay', source: stream.replayUrl, retry: false, showScoreBug: false, badge: 'REPLAY' };
+      }
+      return { kind: 'ended', title: 'Stream ended', detail: 'Replay coming soon.', retry: false, showScoreBug: false, badge: 'ENDED' };
+    case 'FAILED':
+    default:
+      return unavailable('The stream stopped because of a problem.');
+  }
+}
+
+/** True when the badge on match cards should show. */
+export function hasLiveVideo(stream: Pick<MatchStream, 'status'> | undefined): boolean {
+  return stream?.status === 'LIVE' || stream?.status === 'RECONNECTING';
+}
+
+export interface ScoreBugBall { id: string; label: string; tone: BallTone }
+
+export interface ScoreBugSnapshot {
+  /** Changes whenever anything visible changes; used to skip duplicate pushes. */
+  key: string;
+  batting: string;
+  bowling: string;
+  runs: number;
+  wickets: number;
+  overs: string;
+  balls: ScoreBugBall[];
+}
+
+/** The score bug content for the innings in play, or undefined before the first innings starts. */
+export function scoreBugSnapshot(match: CloudLiveMatch): ScoreBugSnapshot | undefined {
+  if (!match.innings) return undefined;
+  const battingTeam = match.innings.battingTeamId === match.teamB.id ? match.teamB : match.teamA;
+  const bowlingTeam = battingTeam.id === match.teamA.id ? match.teamB : match.teamA;
+  const over = currentOver(ballsFromCommentary(match.commentary, match.innings.id));
+  const balls = over.balls.slice(-6).map(ball => ({ id: ball.id, ...ballToken(ball) }));
+  const overs = oversText(match.score.legalBalls);
+  const snapshot = {
+    batting: battingTeam.shortName, bowling: bowlingTeam.shortName,
+    runs: match.score.runs, wickets: match.score.wickets, overs, balls,
+  };
+  return { key: `${match.innings.id}|${snapshot.runs}/${snapshot.wickets}|${overs}|${balls.map(ball => ball.id).join(',')}`, ...snapshot };
+}
+
+/** What a screen reader announces for the overlay. */
+export function scoreBugAccessibilityLabel(snapshot: ScoreBugSnapshot): string {
+  const over = snapshot.balls.length ? ` This over: ${snapshot.balls.map(ball => ball.tone === 'dot' ? 'dot' : ball.label).join(', ')}.` : '';
+  return `Score on video: ${snapshot.batting} ${snapshot.runs} for ${snapshot.wickets} after ${snapshot.overs} overs, versus ${snapshot.bowling}.${over}`;
+}

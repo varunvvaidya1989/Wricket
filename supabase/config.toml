@@ -451,3 +451,34 @@ enabled = true
 # neither required nor accepted as a substitute for that signature.
 verify_jwt = false
 entrypoint = "./functions/send-sms-twofactor/index.mjs"
+
+# Live video (feature-flagged). The user functions authenticate the caller's JWT
+# themselves (auth.getUser + can_stream_cricket_match RPC), which also works with
+# asymmetric JWT signing keys; the gateway check is therefore off.
+[functions.stream-create]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/stream-create/index.mjs"
+
+[functions.stream-credentials]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/stream-credentials/index.mjs"
+
+[functions.stream-end]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/stream-end/index.mjs"
+
+[functions.stream-webhook]
+enabled = true
+# Called by Cloudflare: authenticated by Webhook-Signature (HMAC) or cf-webhook-auth only.
+verify_jwt = false
+entrypoint = "./functions/stream-webhook/index.mjs"
+
+[functions.stream-sweep]
+enabled = true
+# Called by pg_cron (app_private.request_stream_sweep): authenticated only by the
+# dedicated STREAM_SWEEP_SECRET bearer token, never a user JWT.
+verify_jwt = false
+entrypoint = "./functions/stream-sweep/index.mjs"

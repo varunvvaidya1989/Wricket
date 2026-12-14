@@ -1,0 +1,119 @@
+import { useEvent, useEventListener } from 'expo';
+import { useVideoPlayer, VideoView } from 'expo-video';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
+
+import { LivePill } from '@/components/wricket/broadcast/BroadcastGraphics';
+import { Button } from '@/components/wricket/ui/Button';
+import { Text } from '@/components/wricket/ui/Text';
+import type { MatchStream } from '@/lib/streaming/contract';
+import { DEFAULT_SPOILER_DELAY_MS, resolveSpoilerDelay, smoothDelayMs, type LatencySample } from '@/lib/streaming/spoilerGuard';
+import { colors, fonts } from '@/lib/wricket/presentation/design';
+
+import { StreamScoreBug, useSpoilerGuardedSnapshot } from './StreamScoreBug';
+import { streamViewState, type ScoreBugSnapshot } from './streamViewModel';
+
+/** Web plays HLS only where the browser does (Safari, Android Chrome, recent desktop Chrome/Edge). */
+function browserPlaysHls(): boolean {
+  if (Platform.OS !== 'web' || typeof document === 'undefined') return true;
+  return document.createElement('video').canPlayType('application/vnd.apple.mpegurl') !== '';
+}
+
+/**
+ * Live (or replay) video for a match: 16:9, fullscreen and picture-in-picture,
+ * with the spoiler-guarded score bug over the live picture and clear states
+ * for starting, reconnecting, ended and unavailable.
+ */
+export function StreamPlayer({ stream, score, onRetry }: { stream: MatchStream; score?: ScoreBugSnapshot; onRetry: () => void }) {
+  const hlsSupported = useMemo(browserPlaysHls, []);
+  const [playerError, setPlayerError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [delay, setDelay] = useState<{ ms: number; measured: boolean }>({ ms: DEFAULT_SPOILER_DELAY_MS, measured: false });
+  const view = streamViewState(stream, { playerError, hlsSupported });
+
+  // Reload the player when the feed comes back after a drop that stalled or broke it.
+  const previousStatus = useRef(stream.status);
+  const healthy = useRef({ playing, playerError });
+  healthy.current = { playing, playerError };
+  useEffect(() => {
+    if (previousStatus.current === 'RECONNECTING' && stream.status === 'LIVE' && (healthy.current.playerError || !healthy.current.playing)) {
+      setPlayerError(false);
+      setAttempt(value => value + 1);
+    }
+    previousStatus.current = stream.status;
+  }, [stream.status]);
+
+  const onLatency = useCallback((sample: LatencySample) => {
+    const next = resolveSpoilerDelay(sample);
+    setDelay(current => {
+      const ms = Math.round(next.source === 'measured' ? smoothDelayMs(current.measured ? current.ms : undefined, next.delayMs) : DEFAULT_SPOILER_DELAY_MS);
+      return ms === current.ms && current.measured === (next.source === 'measured') ? current : { ms, measured: next.source === 'measured' };
+    });
+  }, []);
+
+  const shownScore = useSpoilerGuardedSnapshot(view.showScoreBug ? score : undefined, delay.ms, !playing || view.kind !== 'live');
+  const retry = () => {
+    setPlayerError(false);
+    setAttempt(value => value + 1);
+    onRetry();
+  };
+
+  return <View style={styles.frame}>
+    <View style={styles.video} accessibilityLabel={view.kind === 'replay' ? 'Match replay video' : 'Live match video'}>
+      {view.source ? <VideoSurface key={`${view.source}#${attempt}`} source={view.source} live={view.kind !== 'replay'}
+        onError={() => setPlayerError(true)} onPlayingChange={setPlaying} onLatency={onLatency} /> : null}
+      {view.showScoreBug && shownScore ? <StreamScoreBug snapshot={shownScore} /> : null}
+      {view.title ? <View style={[styles.message, view.source ? styles.messageOverVideo : null]} accessibilityLiveRegion="polite">
+        {view.kind === 'reconnecting' ? <ActivityIndicator color={colors.accent} /> : null}
+        <Text variant="h3" style={styles.messageTitle} accessibilityRole="header">{view.title}</Text>
+        {view.detail ? <Text variant="caption" tone="muted" style={styles.messageDetail}>{view.detail}</Text> : null}
+        {view.retry ? <Button title="Retry" size="sm" variant="secondary" accessibilityLabel="Retry live video" onPress={retry} style={{ marginTop: 10 }} /> : null}
+      </View> : null}
+    </View>
+    <View style={styles.caption}>
+      {view.kind === 'live' || view.kind === 'reconnecting' ? <LivePill label="LIVE VIDEO" /> : <Text style={styles.captionBadge}>{view.badge}</Text>}
+      <Text style={styles.captionText} numberOfLines={1}>
+        {view.kind === 'live' ? `Overlay synced to video (~${Math.round(delay.ms / 1000)} s behind) · panels below are live data`
+          : view.kind === 'replay' ? 'Recording of this match'
+            : 'Panels below are live data'}
+      </Text>
+    </View>
+  </View>;
+}
+
+function VideoSurface({ source, live, onError, onPlayingChange, onLatency }: {
+  source: string; live: boolean; onError: () => void; onPlayingChange: (playing: boolean) => void; onLatency: (sample: LatencySample) => void;
+}) {
+  const player = useVideoPlayer({ uri: source, contentType: 'hls' }, created => {
+    created.muted = false;
+    created.timeUpdateEventInterval = 1;
+    created.play();
+  });
+  const { status } = useEvent(player, 'statusChange', { status: player.status });
+  const { isPlaying } = useEvent(player, 'playingChange', { isPlaying: player.playing });
+  useEffect(() => { if (status === 'error') onError(); }, [onError, status]);
+  useEffect(() => { onPlayingChange(isPlaying); }, [isPlaying, onPlayingChange]);
+  useEffect(() => () => onPlayingChange(false), [onPlayingChange]);
+  useEventListener(player, 'timeUpdate', payload => {
+    if (live) onLatency({ offsetFromLiveSeconds: payload.currentOffsetFromLive, liveTimestampMs: payload.currentLiveTimestamp, now: Date.now() });
+  });
+  return <>
+    <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="contain" nativeControls
+      fullscreenOptions={{ enable: true, orientation: 'landscape' }} allowsPictureInPicture />
+    {status === 'loading' ? <View pointerEvents="none" style={styles.spinner}><ActivityIndicator color={colors.accent} accessibilityLabel="Loading video" /></View> : null}
+  </>;
+}
+
+const styles = StyleSheet.create({
+  frame: { backgroundColor: '#000000', borderBottomWidth: 1, borderColor: colors.border },
+  video: { width: '100%', maxWidth: 720, alignSelf: 'center', aspectRatio: 16 / 9, backgroundColor: '#000000', overflow: 'hidden' },
+  message: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, gap: 4, backgroundColor: '#07100b' },
+  messageOverVideo: { backgroundColor: 'rgba(7, 16, 11, 0.6)' },
+  messageTitle: { textAlign: 'center' },
+  messageDetail: { textAlign: 'center' },
+  spinner: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  caption: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 18, paddingVertical: 7, backgroundColor: colors.bg },
+  captionBadge: { fontFamily: fonts.mono, fontSize: 9, letterSpacing: 1.4, color: colors.textMuted, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999, borderWidth: 1, borderColor: colors.border },
+  captionText: { flex: 1, fontFamily: fonts.mono, fontSize: 9, letterSpacing: 0.4, color: colors.textDim },
+});

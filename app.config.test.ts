@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConfigContext, ExpoConfig } from 'expo/config';
-import appConfig from './app.config';
+import appConfig, { withLiveVideo } from './app.config';
 
 afterEach(() => vi.unstubAllEnvs());
 const base: ExpoConfig = {
@@ -31,5 +31,38 @@ describe('isolated native build identity', () => {
     vi.stubEnv('EXPO_PUBLIC_WRICKET_E2E', 'true');
     vi.stubEnv('EXPO_PUBLIC_SUPABASE_URL', 'https://example.supabase.co');
     expect(() => appConfig(context)).toThrow('local Supabase');
+  });
+});
+
+describe('live video builds', () => {
+  const withPlugins: ExpoConfig = {
+    ...base,
+    android: { ...base.android, blockedPermissions: ['android.permission.RECORD_AUDIO', 'android.permission.READ_CONTACTS'] },
+    plugins: ['expo-video', ['expo-image-picker', { photosPermission: 'Photos', cameraPermission: false, microphonePermission: false }],
+      ['expo-audio', { microphonePermission: false, recordAudioAndroid: false }]],
+  };
+  const names = (config: ExpoConfig) => (config.plugins ?? []).map(entry => (Array.isArray(entry) ? entry[0] : entry));
+
+  it('adds no streaming plugin or permissions unless the flag is on', () => {
+    vi.stubEnv('EXPO_PUBLIC_WRICKET_E2E', undefined);
+    vi.stubEnv('EXPO_PUBLIC_ENABLE_LIVE_VIDEO', undefined);
+    expect(appConfig({ config: withPlugins } as ConfigContext)).toBe(withPlugins);
+  });
+
+  it('adds the publisher before the image picker and unblocks camera and microphone', () => {
+    const result = withLiveVideo(withPlugins);
+    expect(names(result)).toEqual(['expo-video', 'react-native-nitro-rtmp-publisher', 'expo-image-picker', 'expo-audio']);
+    const picker = result.plugins![2] as [string, Record<string, unknown>];
+    expect(picker[1]).toMatchObject({ photosPermission: 'Photos' });
+    expect(picker[1].cameraPermission).toEqual(expect.stringContaining('Stream matches'));
+    expect((result.plugins![3] as [string, Record<string, unknown>])[1].recordAudioAndroid).toBe(true);
+    expect(result.android?.blockedPermissions).toEqual(['android.permission.READ_CONTACTS']);
+    expect(withPlugins.android?.blockedPermissions).toContain('android.permission.RECORD_AUDIO');
+  });
+
+  it('applies when the flag is set at build time', () => {
+    vi.stubEnv('EXPO_PUBLIC_WRICKET_E2E', undefined);
+    vi.stubEnv('EXPO_PUBLIC_ENABLE_LIVE_VIDEO', 'true');
+    expect(names(appConfig({ config: withPlugins } as ConfigContext))).toContain('react-native-nitro-rtmp-publisher');
   });
 });

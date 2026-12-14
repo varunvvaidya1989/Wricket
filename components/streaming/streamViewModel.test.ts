@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'vitest';
+
+import type { MatchStream } from '@/lib/streaming/contract';
+import type { CloudLiveMatch, CloudMatchEvent } from '@/lib/supabase/liveMatchApi';
+
+import { hasLiveVideo, scoreBugAccessibilityLabel, scoreBugSnapshot, streamViewState } from './streamViewModel';
+
+const stream = (overrides: Partial<MatchStream>): MatchStream => ({
+  id: 's1', matchId: 'm1', sport: 'CRICKET', status: 'LIVE', visibility: 'PUBLIC', createdAt: '2026-12-14T10:00:00Z',
+  playbackUrl: 'https://customer.example/live.m3u8', ...overrides,
+});
+
+describe('streamViewState', () => {
+  it('shows "Starting soon" before the stream is live or has a URL', () => {
+    expect(streamViewState(stream({ status: 'CREATED' }))).toMatchObject({ kind: 'starting', title: 'Starting soon', showScoreBug: false });
+    expect(streamViewState(stream({ status: 'LIVE', playbackUrl: undefined })).kind).toBe('starting');
+  });
+
+  it('plays the live URL with the score bug', () => {
+    expect(streamViewState(stream({}))).toMatchObject({ kind: 'live', source: 'https://customer.example/live.m3u8', showScoreBug: true, badge: 'LIVE' });
+  });
+
+  it('keeps the player mounted while reconnecting, even after a player error', () => {
+    expect(streamViewState(stream({ status: 'RECONNECTING' }), { playerError: true }))
+      .toMatchObject({ kind: 'reconnecting', source: 'https://customer.example/live.m3u8', title: 'Reconnecting…' });
+  });
+
+  it('shows replay coming soon after the end, then the replay without the live score bug', () => {
+    expect(streamViewState(stream({ status: 'ENDED' }))).toMatchObject({ kind: 'ended', title: 'Stream ended', detail: 'Replay coming soon.' });
+    expect(streamViewState(stream({ status: 'ENDED', replayUrl: 'https://customer.example/replay.m3u8' })))
+      .toMatchObject({ kind: 'replay', source: 'https://customer.example/replay.m3u8', showScoreBug: false, badge: 'REPLAY' });
+  });
+
+  it('shows "Video unavailable" with retry for failures and player errors', () => {
+    expect(streamViewState(stream({ status: 'FAILED' }))).toMatchObject({ kind: 'unavailable', title: 'Video unavailable', retry: true });
+    expect(streamViewState(stream({}), { playerError: true })).toMatchObject({ kind: 'unavailable', retry: true });
+    expect(streamViewState(stream({ status: 'ENDED', replayUrl: 'r' }), { playerError: true }).kind).toBe('unavailable');
+  });
+
+  it('degrades on web browsers without HLS support, with no pointless retry', () => {
+    const state = streamViewState(stream({}), { hlsSupported: false });
+    expect(state).toMatchObject({ kind: 'unavailable', retry: false });
+    expect(state.detail).toMatch(/cannot play live video/);
+  });
+
+  it('flags live video for the card badge only while live or reconnecting', () => {
+    expect(hasLiveVideo(stream({}))).toBe(true);
+    expect(hasLiveVideo(stream({ status: 'RECONNECTING' }))).toBe(true);
+    expect(hasLiveVideo(stream({ status: 'ENDED' }))).toBe(false);
+    expect(hasLiveVideo(undefined)).toBe(false);
+  });
+});
+
+const ball = (sequence: number, over: number, legal: number, payload: Record<string, unknown> = {}): CloudMatchEvent => ({
+  id: `e${sequence}`, sequence, kind: 'BALL_RECORDED', createdAt: '2026-12-14T10:00:00Z',
+  payload: { innings_id: 'i1', over_no: over, legal_ball_in_over: legal, runs_bat: 0, runs_extra: 0, is_legal: true, is_wicket: false, striker_id: 'p1', non_striker_id: 'p2', bowler_id: 'p3', ...payload },
+});
+
+const match = (overrides: Partial<CloudLiveMatch> = {}): CloudLiveMatch => ({
+  id: 'm1', tournamentName: 'Cup', format: 'T20', status: 'IN_PROGRESS', rules: { oversPerInnings: 20 },
+  teamA: { id: 'a', name: 'Avengers', shortName: 'AVG' }, teamB: { id: 'b', name: 'Bulls', shortName: 'BUL' },
+  innings: { id: 'i1', sequence: 1, battingTeamId: 'b', isFollowOn: false }, allInnings: [],
+  score: { runs: 42, wickets: 2, legalBalls: 20, latestSequence: 5 },
+  // Commentary arrives newest first.
+  commentary: [ball(5, 3, 2, { is_wicket: true, out_player_id: 'p1' }), ball(4, 3, 1, { runs_bat: 4 }), ball(3, 2, 6)],
+  scorecard: {}, playerNames: {}, ...overrides,
+});
+
+describe('scoreBugSnapshot', () => {
+  it('builds the bug for the batting side with the current over', () => {
+    const snapshot = scoreBugSnapshot(match())!;
+    expect(snapshot).toMatchObject({ batting: 'BUL', bowling: 'AVG', runs: 42, wickets: 2, overs: '3.2' });
+    expect(snapshot.balls.map(item => item.label)).toEqual(['4', 'W']);
+    expect(scoreBugAccessibilityLabel(snapshot)).toBe('Score on video: BUL 42 for 2 after 3.2 overs, versus AVG. This over: 4, W.');
+  });
+
+  it('changes its key when the score changes and is absent before the first innings', () => {
+    expect(scoreBugSnapshot(match())!.key).not.toBe(scoreBugSnapshot(match({ score: { runs: 43, wickets: 2, legalBalls: 21, latestSequence: 6 } }))!.key);
+    expect(scoreBugSnapshot(match({ innings: null }))).toBeUndefined();
+  });
+});
