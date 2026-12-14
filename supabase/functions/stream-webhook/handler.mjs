@@ -64,6 +64,25 @@ export function createStreamWebhookHandler({
   };
 }
 
+/**
+ * Cloudflare's fatal live input errors (troubleshooting docs, 2026-12-14).
+ * Everything else (ERR_GOP_OUT_OF_RANGE, ERR_UNHEALTHY, ERR_LIVE_INPUT_LLHLS_INCOMPATIBLE)
+ * is a warning: the publisher stays connected and no `connected` follows, so
+ * changing the status would leave the stream stuck on RECONNECTING.
+ */
+const FATAL_LIVE_INPUT_ERRORS = new Set([
+  'ERR_UNSUPPORTED_VIDEO_CODEC',
+  'ERR_UNSUPPORTED_AUDIO_CODEC',
+  'ERR_STORAGE_QUOTA_EXHAUSTED',
+  'ERR_MISSING_SUBSCRIPTION',
+]);
+
+/** Error code from a live_input.errored payload, if present. */
+function liveInputErrorCode(data) {
+  const code = data?.live_input_errored?.error?.code;
+  return typeof code === 'string' ? code : undefined;
+}
+
 async function handleLiveInputEvent({ store, cloudflare }, payload, now) {
   const data = payload.data;
   const inputId = data?.input_id;
@@ -82,9 +101,14 @@ async function handleLiveInputEvent({ store, cloudflare }, payload, now) {
       await store.updateStream(stream.id, { status: 'LIVE', started_at: stream.started_at ?? at, updated_at: at },
         { statuses: ACTIVE_STREAM_STATUSES });
       return 'live';
-    case 'live_input.disconnected':
     case 'live_input.errored':
-      // errored is not terminal: the phone may still be sending and recover.
+      // Warnings leave the stream as it is. A fatal error (or one without a
+      // code) is treated like a drop; the sweep ends it if nothing recovers.
+      if (!FATAL_LIVE_INPUT_ERRORS.has(liveInputErrorCode(data) ?? 'ERR_UNKNOWN_FATAL')) return 'warning';
+      if (stream.status !== 'LIVE') return 'ignored';
+      await store.updateStream(stream.id, { status: 'RECONNECTING', updated_at: at }, { statuses: ['LIVE'] });
+      return 'reconnecting';
+    case 'live_input.disconnected':
       if (stream.status !== 'LIVE') return 'ignored';
       await store.updateStream(stream.id, { status: 'RECONNECTING', updated_at: at }, { statuses: ['LIVE'] });
       return 'reconnecting';

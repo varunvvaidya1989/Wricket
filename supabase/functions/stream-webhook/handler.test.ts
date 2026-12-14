@@ -25,8 +25,9 @@ function signedVideo(video: unknown, { time = nowSeconds, secret = STREAM_SECRET
   return new Request('https://example.test/stream-webhook', { method: 'POST', body: raw, headers: { 'webhook-signature': `time=${time},sig1=${sig}` } });
 }
 
-function notification(eventType: string, { secret = NOTIFY_SECRET, ts = nowSeconds, inputId = INPUT } = {}) {
-  const body = { name: 'SportStage', text: '', data: { notification_name: 'Stream Live Input', input_id: inputId, event_type: eventType, updated_at: NOW.toISOString() }, ts };
+function notification(eventType: string, { secret = NOTIFY_SECRET, ts = nowSeconds, inputId = INPUT, errorCode }: { secret?: string; ts?: number; inputId?: string; errorCode?: string } = {}) {
+  const errored = errorCode ? { live_input_errored: { error: { code: errorCode, message: 'test' } } } : {};
+  const body = { name: 'SportStage', text: '', data: { notification_name: 'Stream Live Input', input_id: inputId, event_type: eventType, updated_at: NOW.toISOString(), ...errored }, ts };
   return new Request('https://example.test/stream-webhook', { method: 'POST', body: JSON.stringify(body), headers: { 'cf-webhook-auth': secret } });
 }
 
@@ -87,9 +88,18 @@ describe('stream-webhook live input events', () => {
     expect(created.store.rows[0].status).toBe('CREATED');
   });
 
-  it('maps errored to RECONNECTING so a publisher that keeps sending recovers', async () => {
+  it('leaves a live stream live on non-fatal errors, which are never followed by connected', async () => {
     const { handler, store } = setup([streamRow({ status: 'LIVE' })]);
-    expect(await read(await handler(notification('live_input.errored')))).toMatchObject({ body: { outcome: 'reconnecting' } });
+    for (const errorCode of ['ERR_GOP_OUT_OF_RANGE', 'ERR_UNHEALTHY', 'ERR_LIVE_INPUT_LLHLS_INCOMPATIBLE']) {
+      expect(await read(await handler(notification('live_input.errored', { errorCode })))).toMatchObject({ status: 200, body: { outcome: 'warning' } });
+    }
+    expect(store.rows[0].status).toBe('LIVE');
+    expect(store.updateStream).not.toHaveBeenCalled();
+  });
+
+  it('maps a fatal errored to RECONNECTING so a publisher that keeps sending recovers', async () => {
+    const { handler, store } = setup([streamRow({ status: 'LIVE' })]);
+    expect(await read(await handler(notification('live_input.errored', { errorCode: 'ERR_UNSUPPORTED_VIDEO_CODEC' })))).toMatchObject({ body: { outcome: 'reconnecting' } });
     expect(store.rows[0]).toMatchObject({ status: 'RECONNECTING', ended_at: null });
     expect(await read(await handler(notification('live_input.connected')))).toMatchObject({ body: { outcome: 'live' } });
     expect(store.rows[0].status).toBe('LIVE');

@@ -13,6 +13,9 @@ import { colors, fonts } from '@/lib/wricket/presentation/design';
 import { StreamScoreBug, useSpoilerGuardedSnapshot } from './StreamScoreBug';
 import { streamViewState, videoFrameShape, type ScoreBugSnapshot, type VideoFrameShape } from './streamViewModel';
 
+/** How often a stalled player is reloaded while the stream is reconnecting. */
+const PLAYER_RETRY_MS = 8_000;
+
 /** Web plays HLS only where the browser does (Safari, Android Chrome, recent desktop Chrome/Edge). */
 function browserPlaysHls(): boolean {
   if (Platform.OS !== 'web' || typeof document === 'undefined') return true;
@@ -45,6 +48,15 @@ export function StreamPlayer({ stream, score, onRetry, onClose }: { stream: Matc
     previousStatus.current = stream.status;
   }, [stream.status]);
 
+  // Server status can lag the picture: while it says reconnecting but the player
+  // has stalled, reload the player every few seconds so video resumes by itself.
+  const reconnectingStalled = stream.status === 'RECONNECTING' && !playing;
+  useEffect(() => {
+    if (!reconnectingStalled) return;
+    const timer = setInterval(() => { setPlayerError(false); setAttempt(value => value + 1); }, PLAYER_RETRY_MS);
+    return () => clearInterval(timer);
+  }, [reconnectingStalled]);
+
   const onLatency = useCallback((sample: LatencySample) => {
     const next = resolveSpoilerDelay(sample);
     setDelay(current => {
@@ -65,7 +77,7 @@ export function StreamPlayer({ stream, score, onRetry, onClose }: { stream: Matc
       {view.source ? <VideoSurface key={`${view.source}#${attempt}`} source={view.source} live={view.kind !== 'replay'}
         onError={() => setPlayerError(true)} onPlayingChange={setPlaying} onLatency={onLatency} onShape={setShape} fullscreenOrientation={shape.fullscreenOrientation} /> : null}
       {view.showScoreBug && shownScore ? <StreamScoreBug snapshot={shownScore} /> : null}
-      {view.title ? <View style={[styles.message, view.source ? styles.messageOverVideo : null]} accessibilityLiveRegion="polite">
+      {view.title && !(view.kind === 'reconnecting' && playing) ? <View style={[styles.message, view.source ? styles.messageOverVideo : null]} accessibilityLiveRegion="polite">
         {view.kind === 'reconnecting' ? <ActivityIndicator color={colors.accent} /> : null}
         <Text variant="h3" style={styles.messageTitle} accessibilityRole="header">{view.title}</Text>
         {view.detail ? <Text variant="caption" tone="muted" style={styles.messageDetail}>{view.detail}</Text> : null}
