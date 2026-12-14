@@ -42,6 +42,8 @@ import { Publisher, publisherSupported, requestPublisherPermissions } from './Pu
 import { PublisherUnavailable } from './PublisherUnavailable';
 import { defaultVisibility, formatBitrate, formatClock, visibilityOptions } from './publisherLogic';
 import type { PublisherEvent, PublisherHandle, PublisherPermissions } from './types';
+import { StreamScoreBug } from '@/components/streaming/StreamScoreBug';
+import { useLiveScoreSnapshot } from '@/components/streaming/useLiveScoreSnapshot';
 
 const KEEP_AWAKE_TAG = 'sportstage-live-stream';
 const HEALTH = {
@@ -108,6 +110,8 @@ function GoLiveFlow({ matchId }: { matchId: string }) {
   const endInFlight = useRef<Promise<boolean> | null>(null);
 
   useEffect(() => { stateRef.current = state; }, [state]);
+  // Scored on another phone; shown over the camera so the streamer sees what viewers see.
+  const score = useLiveScoreSnapshot(matchId);
 
   // Audience default: tournament members for tournament matches, otherwise public.
   useEffect(() => {
@@ -304,6 +308,7 @@ function GoLiveFlow({ matchId }: { matchId: string }) {
     return <View style={styles.production}>
       <StatusBar hidden />
       <Publisher ref={publisher} profile={QUALITY_PROFILES[state.profileId]} onEvent={onPublisherEvent} style={StyleSheet.absoluteFill} />
+      {score ? <StreamScoreBug snapshot={score} /> : null}
       <SafeAreaView style={styles.overlay} edges={['top', 'bottom', 'left', 'right']} pointerEvents="box-none">
         <View style={styles.topBar} pointerEvents="box-none">
           {live ? <View style={styles.liveBadge}><Text variant="overline" style={{ color: '#fff' }}>LIVE</Text><Text variant="mono" style={{ color: '#fff' }}>{formatClock(liveElapsedSeconds(state, now))}</Text></View>
@@ -319,7 +324,7 @@ function GoLiveFlow({ matchId }: { matchId: string }) {
         {notice ? <Banner tone="gold" text={notice} /> : null}
         {Platform.OS === 'ios' && live ? <Banner tone="muted" text="Keep SportStage open. iPhone stops streaming when the app is in the background." /> : null}
         <View style={{ flex: 1 }} pointerEvents="none" />
-        <View style={styles.controls}>
+        <View style={[styles.controls, score ? styles.controlsAboveScore : null]}>
           {state.phase === 'READY' ? <>
             <Button title="Cancel" variant="secondary" onPress={() => router.back()} />
             <Button title="Go live" onPress={() => void goLive()} />
@@ -462,6 +467,7 @@ const styles = StyleSheet.create({
   dot: { width: 8, height: 8, borderRadius: 4 },
   banner: { alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: 'rgba(11,16,14,0.8)', maxWidth: 520 },
   controls: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 10 },
+  controlsAboveScore: { marginBottom: 44 },
   round: { minWidth: 64, height: 48, paddingHorizontal: 14, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(11,16,14,0.8)', borderWidth: 1, borderColor: colors.borderStrong },
   roundOn: { backgroundColor: colors.accent, borderColor: colors.accent },
 });

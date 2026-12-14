@@ -1,6 +1,7 @@
 import type { MatchStream } from '@/lib/streaming/contract';
 import type { CloudLiveMatch } from '@/lib/supabase/liveMatchApi';
 import { ballToken, ballsFromCommentary, currentOver, oversText, type BallTone } from '@/lib/wricket/presentation/broadcast';
+import { buildCompleteScorecard } from '@/lib/wricket/presentation/spectatorScorecard';
 
 /** Pure mappings behind the live video UI, kept apart from React so they can be tested. */
 
@@ -70,6 +71,9 @@ export function hasLiveVideo(stream: Pick<MatchStream, 'status'> | undefined): b
 
 export interface ScoreBugBall { id: string; label: string; tone: BallTone }
 
+export interface ScoreBugBatter { id: string; name: string; runs: number; balls: number }
+export interface ScoreBugBowler { name: string; wickets: number; runs: number; overs: string }
+
 export interface ScoreBugSnapshot {
   /** Changes whenever anything visible changes; used to skip duplicate pushes. */
   key: string;
@@ -79,7 +83,15 @@ export interface ScoreBugSnapshot {
   wickets: number;
   overs: string;
   balls: ScoreBugBall[];
+  /** Not-out batters from the latest delivery, striker of that ball first. */
+  batters: ScoreBugBatter[];
+  /** Bowler of the latest delivery with innings figures. */
+  bowler?: ScoreBugBowler;
+  /** Chasing side's target, when set. */
+  target?: number;
 }
+
+const stringId = (value: unknown) => typeof value === 'string' && value ? value : undefined;
 
 /** The score bug content for the innings in play, or undefined before the first innings starts. */
 export function scoreBugSnapshot(match: CloudLiveMatch): ScoreBugSnapshot | undefined {
@@ -89,17 +101,33 @@ export function scoreBugSnapshot(match: CloudLiveMatch): ScoreBugSnapshot | unde
   const over = currentOver(ballsFromCommentary(match.commentary, match.innings.id));
   const balls = over.balls.slice(-6).map(ball => ({ id: ball.id, ...ballToken(ball) }));
   const overs = oversText(match.score.legalBalls);
+  const inningsId = match.innings.id;
+  const latest = match.commentary.find(event => event.kind === 'BALL_RECORDED' && event.payload.innings_id === inningsId);
+  const card = latest ? buildCompleteScorecard(match).find(item => item.inningsId === inningsId) : undefined;
+  const name = (id: string, fallback: string) => match.playerNames[id] ?? fallback;
+  const batters = [stringId(latest?.payload.striker_id), stringId(latest?.payload.non_striker_id)]
+    .filter((id): id is string => Boolean(id))
+    .map(id => ({ id, row: card?.batters.find(batter => batter.id === id) }))
+    .filter(({ row }) => !row?.out && row?.dismissal !== 'retired hurt')
+    .map(({ id, row }) => ({ id, name: name(id, 'Batter'), runs: row?.runs ?? 0, balls: row?.balls ?? 0 }));
+  const bowlerId = stringId(latest?.payload.bowler_id);
+  const bowlerRow = bowlerId ? card?.bowlers.find(row => row.id === bowlerId) : undefined;
+  const bowler = bowlerId ? { name: name(bowlerId, 'Bowler'), wickets: bowlerRow?.wickets ?? 0, runs: bowlerRow?.runs ?? 0, overs: oversText(bowlerRow?.balls ?? 0) } : undefined;
   const snapshot = {
     batting: battingTeam.shortName, bowling: bowlingTeam.shortName,
-    runs: match.score.runs, wickets: match.score.wickets, overs, balls,
+    runs: match.score.runs, wickets: match.score.wickets, overs, balls, batters, bowler, target: match.innings.target,
   };
-  return { key: `${match.innings.id}|${snapshot.runs}/${snapshot.wickets}|${overs}|${balls.map(ball => ball.id).join(',')}`, ...snapshot };
+  const people = [...batters.map(batter => `${batter.id}:${batter.runs}`), bowler ? `${bowler.name}:${bowler.wickets}-${bowler.runs}` : ''].join(',');
+  return { key: `${inningsId}|${snapshot.runs}/${snapshot.wickets}|${overs}|${balls.map(ball => ball.id).join(',')}|${people}`, ...snapshot };
 }
 
 /** What a screen reader announces for the overlay. */
 export function scoreBugAccessibilityLabel(snapshot: ScoreBugSnapshot): string {
   const over = snapshot.balls.length ? ` This over: ${snapshot.balls.map(ball => ball.tone === 'dot' ? 'dot' : ball.label).join(', ')}.` : '';
-  return `Score on video: ${snapshot.batting} ${snapshot.runs} for ${snapshot.wickets} after ${snapshot.overs} overs, versus ${snapshot.bowling}.${over}`;
+  const target = snapshot.target ? ` Target ${snapshot.target}.` : '';
+  const batters = snapshot.batters.length ? ` Batting: ${snapshot.batters.map(batter => `${batter.name} ${batter.runs} off ${batter.balls}`).join(', ')}.` : '';
+  const bowler = snapshot.bowler ? ` Bowling: ${snapshot.bowler.name} ${snapshot.bowler.wickets} for ${snapshot.bowler.runs}.` : '';
+  return `Score on video: ${snapshot.batting} ${snapshot.runs} for ${snapshot.wickets} after ${snapshot.overs} overs, versus ${snapshot.bowling}.${target}${batters}${bowler}${over}`;
 }
 
 /** "Watch live" / "Watch replay" entry for match screens; undefined when there is nothing to watch. */

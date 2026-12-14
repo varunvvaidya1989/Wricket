@@ -59,11 +59,12 @@ const ball = (sequence: number, over: number, legal: number, payload: Record<str
 const match = (overrides: Partial<CloudLiveMatch> = {}): CloudLiveMatch => ({
   id: 'm1', tournamentName: 'Cup', format: 'T20', status: 'IN_PROGRESS', rules: { oversPerInnings: 20 },
   teamA: { id: 'a', name: 'Avengers', shortName: 'AVG' }, teamB: { id: 'b', name: 'Bulls', shortName: 'BUL' },
-  innings: { id: 'i1', sequence: 1, battingTeamId: 'b', isFollowOn: false }, allInnings: [],
+  innings: { id: 'i1', sequence: 1, battingTeamId: 'b', isFollowOn: false },
+  allInnings: [{ id: 'i1', sequence: 1, battingTeamId: 'b', isFollowOn: false, status: 'IN_PROGRESS', totalRuns: 42, totalWickets: 2, totalBalls: 20 }],
   score: { runs: 42, wickets: 2, legalBalls: 20, latestSequence: 5 },
   // Commentary arrives newest first.
   commentary: [ball(5, 3, 2, { is_wicket: true, out_player_id: 'p1' }), ball(4, 3, 1, { runs_bat: 4 }), ball(3, 2, 6)],
-  scorecard: {}, playerNames: {}, ...overrides,
+  scorecard: {}, playerNames: { p3: 'Asha' }, ...overrides,
 });
 
 describe('scoreBugSnapshot', () => {
@@ -71,7 +72,25 @@ describe('scoreBugSnapshot', () => {
     const snapshot = scoreBugSnapshot(match())!;
     expect(snapshot).toMatchObject({ batting: 'BUL', bowling: 'AVG', runs: 42, wickets: 2, overs: '3.2' });
     expect(snapshot.balls.map(item => item.label)).toEqual(['4', 'W']);
-    expect(scoreBugAccessibilityLabel(snapshot)).toBe('Score on video: BUL 42 for 2 after 3.2 overs, versus AVG. This over: 4, W.');
+    expect(scoreBugAccessibilityLabel(snapshot)).toBe('Score on video: BUL 42 for 2 after 3.2 overs, versus AVG. Batting: Batter 0 off 0. Bowling: Asha 1 for 4. This over: 4, W.');
+  });
+
+  it('shows the not-out pair and the bowler with innings figures, like a TV score bar', () => {
+    const snapshot = scoreBugSnapshot(match({
+      innings: { id: 'i1', sequence: 2, battingTeamId: 'b', isFollowOn: false, target: 150 },
+      commentary: [ball(6, 3, 3, { runs_bat: 1, striker_id: 'p4' }), ball(5, 3, 2, { is_wicket: true, out_player_id: 'p1' }), ball(4, 3, 1, { runs_bat: 4 }), ball(3, 2, 6)],
+      playerNames: { p2: 'Ravi', p3: 'Asha', p4: 'Kiran' },
+    }))!;
+    expect(snapshot.batters).toEqual([
+      { id: 'p4', name: 'Kiran', runs: 1, balls: 1 },
+      { id: 'p2', name: 'Ravi', runs: 0, balls: 0 },
+    ]);
+    expect(snapshot.bowler).toEqual({ name: 'Asha', wickets: 1, runs: 5, overs: '0.4' });
+    expect(snapshot.target).toBe(150);
+  });
+
+  it('drops a batter dismissed on the latest ball', () => {
+    expect(scoreBugSnapshot(match({ playerNames: { p2: 'Ravi' } }))!.batters.map(batter => batter.name)).toEqual(['Ravi']);
   });
 
   it('changes its key when the score changes and is absent before the first innings', () => {
