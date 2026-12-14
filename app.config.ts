@@ -35,10 +35,24 @@ export function withLiveVideo(config: ExpoConfig): ExpoConfig {
   return { ...config, plugins, android: { ...config.android, blockedPermissions: blocked } };
 }
 
+/**
+ * Pilot builds (APP_VARIANT=streaming-test) install beside the store app: own
+ * package and name, and no verified https app links, which stay with the store app.
+ */
+export function asStreamingTestApp(config: ExpoConfig): ExpoConfig {
+  return {
+    ...config,
+    name: 'SportStage Live Test',
+    ios: { ...config.ios, bundleIdentifier: 'com.vcreativestudio.sportstage.streamingtest', associatedDomains: [] },
+    android: { ...config.android, package: 'com.vcreativestudio.sportstage.streamingtest', intentFilters: [] },
+  };
+}
+
 /** Preserve app.json, including local hosting changes. E2E and live video builds differ. */
 export default function appConfig({ config }: ConfigContext): ExpoConfig {
   const configured = config as ExpoConfig;
-  const base = process.env.EXPO_PUBLIC_ENABLE_LIVE_VIDEO === 'true' ? withLiveVideo(configured) : configured;
+  const withVideo = process.env.EXPO_PUBLIC_ENABLE_LIVE_VIDEO === 'true' ? withLiveVideo(configured) : configured;
+  const base = process.env.APP_VARIANT === 'streaming-test' ? asStreamingTestApp(withVideo) : withVideo;
   if (process.env.EXPO_PUBLIC_WRICKET_E2E !== 'true') return base;
   const endpoint = new URL(process.env.EXPO_PUBLIC_SUPABASE_URL ?? '');
   if (!['http:', 'https:'].includes(endpoint.protocol)

@@ -27,6 +27,19 @@ describe('isolated native build identity', () => {
     expect(result.web).toEqual({ output: 'server' });
     expect(base.ios?.bundleIdentifier).toBe('com.vcreativestudio.sportstage');
   });
+  it('installs streaming test builds beside the store app', () => {
+    vi.stubEnv('EXPO_PUBLIC_WRICKET_E2E', undefined);
+    vi.stubEnv('EXPO_PUBLIC_ENABLE_LIVE_VIDEO', 'true');
+    vi.stubEnv('APP_VARIANT', 'streaming-test');
+    const result = appConfig(context);
+    expect(result.name).toBe('SportStage Live Test');
+    expect(result.android?.package).toBe('com.vcreativestudio.sportstage.streamingtest');
+    expect(result.ios?.bundleIdentifier).toBe('com.vcreativestudio.sportstage.streamingtest');
+    expect(result.android?.intentFilters).toEqual([]);
+    expect(result.ios?.associatedDomains).toEqual([]);
+    expect(result.slug).toBe('sportstage');
+    expect(base.android?.package).toBe('com.vcreativestudio.sportstage');
+  });
   it('refuses to compile an E2E app pointing at a hosted backend', () => {
     vi.stubEnv('EXPO_PUBLIC_WRICKET_E2E', 'true');
     vi.stubEnv('EXPO_PUBLIC_SUPABASE_URL', 'https://example.supabase.co');
