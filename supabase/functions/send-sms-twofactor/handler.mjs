@@ -18,7 +18,9 @@ export function createSmsHook({ verify, apiKey, template, fetcher = fetch }) {
       if (new TextEncoder().encode(raw).length > MAX_BODY_BYTES) return reply(413, 'Request too large.');
       payload = await verify(raw, Object.fromEntries(request.headers));
     } catch { return reply(401, 'Invalid webhook signature.'); }
-    const phone = payload?.user?.phone;
+    // Phone-change OTPs target sms.phone; user.phone may still be empty/old.
+    // Older Auth payloads only supply user.phone for ordinary sign-in.
+    const phone = payload?.sms?.phone ?? payload?.user?.phone;
     const code = payload?.sms?.otp;
     // Only the Indian mobile route tested for this account is enabled.
     // The signed Auth payload supplies both values, never client metadata.

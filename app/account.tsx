@@ -240,6 +240,7 @@ export default function AccountScreen() {
     <StageIntro eyebrow="YOUR ACCOUNT" title="You’re in control." description="Keep your account details separate from your public playing record." />
     {accountError ? <StageNotice retry={() => setLoadAttempt(value => value + 1)}>{accountError}</StageNotice> : null}
     <StageList>
+      <StageRow symbol="↗" title="Sign-in methods" detail="Verify email and voice-call login for this same account" onPress={() => router.push('/login-methods' as Href)} />
       <StageRow symbol="+" title="Personal details" detail="Contact details, age, location, sports and photo" onPress={() => router.push('/profile-details' as Href)} />
       <StageRow symbol={initials(auth.profile?.displayName ?? '')} title="Edit identity" detail="Display name and private contact details" onPress={() => router.push('/account?section=identity')} />
       <StageRow symbol="+" title="Connected sports" detail={auth.profile?.connectedSports.filter(sport => sport.accessStatus !== 'SUSPENDED').map(sport => sport.name).join(' · ') || 'Choose the sports you play'} onPress={() => router.push('/account?section=sports')} />

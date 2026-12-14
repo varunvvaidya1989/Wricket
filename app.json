@@ -2,7 +2,7 @@
   "expo": {
     "name": "SportStage",
     "slug": "sportstage",
-    "version": "2.0.0",
+    "version": "2.0.2",
     "orientation": "default",
     "icon": "./assets/sportstage/logo/sportstage-icon-1024.png",
     "scheme": "sportstage",
@@ -11,7 +11,6 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.vcreativestudio.sportstage",
-      "buildNumber": "2",
       "associatedDomains": [
         "applinks:sportstageapp.com"
       ]
@@ -79,11 +78,13 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow SportStage to select tournament logos and banners."
+          "photosPermission": "Choose photos for your profile, team, tournament, sponsor or match moment.",
+          "cameraPermission": false,
+          "microphonePermission": false
         }
       ],
       "expo-font",
-      "expo-audio"
+      ["expo-audio", { "microphonePermission": false, "recordAudioAndroid": false }]
     ],
     "updates": {
       "enabled": false

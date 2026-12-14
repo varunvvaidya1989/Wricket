@@ -30,15 +30,14 @@ export function RootAccessGate({ children }: { children: React.ReactNode }) {
   const authReturnTo = safeAuthReturnTo(returnTo) ?? competitionReturn ?? (isTeamInvitation ? safeAuthReturnTo(`/wricket/team/join?token=${token ?? ''}`) : isTournamentInvitation ? safeAuthReturnTo(`/wricket/tournament/join?token=${token ?? ''}`) : undefined);
 
   useEffect(() => {
-    // Public support contains no account data and must remain available when
-    // sign-in, onboarding or an expired authentication link prevents access.
-    if (root === 'support') return;
+    // Public views handle their own access and remain reachable during account setup.
+    if (root === 'support' || root === 'tournament') return;
     if (auth.loading) return;
     if (auth.authLinkError) {
       if (root !== 'auth-link-error') router.replace({ pathname: '/auth-link-error', params: (auth.authLinkError?.returnTo ?? authReturnTo) ? { returnTo: (auth.authLinkError?.returnTo ?? authReturnTo)! } : {} });
       return;
     }
-    const publicAuthRoute = isSportCompetition || isTeamInvitation || isTournamentInvitation || root === 'live' || root === 'explore' || root === 'start-match' || root === 'switch-sport' || root === 'player' || root === 'match' || root === 'tournament' || root === 'auth' || root === 'auth-link-error' || root === 'forgot-password' || root === 'reset-password';
+    const publicAuthRoute = isSportCompetition || isTeamInvitation || isTournamentInvitation || root === 'live' || root === 'explore' || root === 'start-match' || root === 'switch-sport' || root === 'player' || root === 'match' || root === 'auth' || root === 'auth-link-error' || root === 'forgot-password' || root === 'reset-password';
     if (!auth.session) {
       if (!publicAuthRoute) router.replace(root === 'account' ? '/auth' : '/live');
       return;
@@ -53,7 +52,7 @@ export function RootAccessGate({ children }: { children: React.ReactNode }) {
           .catch(() => { if (!cancelled) router.replace('/live'); });
         return () => { cancelled = true; };
       }
-      if (root !== 'onboarding') router.replace({ pathname: '/onboarding', params: authReturnTo ? { returnTo: authReturnTo } : {} });
+      if (root !== 'onboarding' && root !== 'login-methods') router.replace({ pathname: '/onboarding', params: authReturnTo ? { returnTo: authReturnTo } : {} });
       return;
     }
     if (root === 'onboarding') {
@@ -76,7 +75,10 @@ export function RootAccessGate({ children }: { children: React.ReactNode }) {
     );
     if (!hasSportAccess) {
       const setupReturn = root && segments[1] === 'match' && segments[2] === 'new' ? safeAuthReturnTo(`/${root}/match/new`) : undefined;
-      if (setupReturn ?? competitionReturn) router.replace({ pathname: '/account', params: { returnTo: (setupReturn ?? competitionReturn)! } });
+      // A released sport the player has not added yet: offer to add it, then return to that sport.
+      const sportReturn = requiredSport && isSportReleased(requiredSport) ? safeAuthReturnTo(sportHome(requiredSport) ?? '') : undefined;
+      const accessReturn = setupReturn ?? competitionReturn ?? sportReturn;
+      if (accessReturn) router.replace({ pathname: '/account', params: { returnTo: accessReturn } });
       else router.replace('/apps');
     }
   }, [auth.authLinkError, auth.error, auth.loading, auth.profile, auth.session, authReturnTo, competitionReturn, isSportCompetition, isTeamInvitation, isTournamentInvitation, root, router, segments, routeMatchId]);

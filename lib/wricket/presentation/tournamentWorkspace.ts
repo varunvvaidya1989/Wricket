@@ -1,6 +1,6 @@
 import type { FixtureMatch } from '@/lib/wricket/fixtures';
 
-export type WorkspaceAction = 'teams' | 'fixtures' | 'bracket' | 'scorers' | 'details' | 'sponsors' | 'registrations' | 'view';
+export type WorkspaceAction = 'teams' | 'fixtures' | 'bracket' | 'scorers' | 'organisers' | 'details' | 'sponsors' | 'registrations' | 'view';
 
 export function tournamentWorkspace(teamCount: number, plannedTeams: number, matches: readonly FixtureMatch[], groupStageIds: readonly string[], hasBracket: boolean) {
   const groupMatches = matches.filter(match => groupStageIds.includes(match.stageId));

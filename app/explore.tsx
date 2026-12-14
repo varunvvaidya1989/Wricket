@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { StageButton, StageIntro, StageList, StageNotice, StagePage, StageRow, StageText, stageColors as colors } from '@/components/sports/platform/StageUI';
 import { connectedStageSports, exploreCategory, filterExplore, sportEntry, sportLetters, stageSports, type ExploreCategory, type ExploreItem } from '@/lib/sports/platform/connectedExperience';
-import { discoveryExploreItems, loadExploreDirectory } from '@/lib/sports/platform/exploreData';
+import { discoveryExploreItems, loadExploreDirectory, loadExploreGuestTournaments } from '@/lib/sports/platform/exploreData';
 import { useStageDiscovery } from '@/hooks/useStageDiscovery';
 
 export default function Explore() {
@@ -21,17 +21,18 @@ export default function Explore() {
   const directorySportKey = connectedStageSports(auth.profile?.connectedSports ?? []).map(sport => sport.code).join(',');
   useEffect(() => {
     let active = true;
-    if (!accountId) { setDirectory({ query, items: [], partial: false }); setSearching(false); return; }
+    if (auth.loading) return;
     setSearching(true);
     const timer = setTimeout(() => {
-      void loadExploreDirectory(query, directorySportKey.split(',')).then(result => {
+      const results = accountId ? loadExploreDirectory(query, directorySportKey.split(',')) : loadExploreGuestTournaments(query);
+      void results.then(result => {
         if (active) { setDirectory({ ...result, query, accountId }); setSearching(false); }
       }).catch(() => {
         if (active) { setDirectory({ query, accountId, items: [], partial: true }); setSearching(false); }
       });
     }, query.trim().length >= 2 ? 300 : 0);
     return () => { active = false; clearTimeout(timer); };
-  }, [accountId, directorySportKey, query, revision]);
+  }, [accountId, auth.loading, directorySportKey, query, revision]);
   const currentDirectory = directory.accountId === accountId && directory.query === query ? directory.items : [];
   const items = filterExplore([...discoveryExploreItems(discovery.page.items, discovery.upcoming), ...currentDirectory], query, category);
   const retry = () => { discovery.reload(); setRevision(value => value + 1); };

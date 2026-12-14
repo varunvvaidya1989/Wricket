@@ -11,13 +11,13 @@ export function phoneOtpNumber(value: string): string {
 
 export async function requestPhoneOtp(client: SupabaseClient, value: string): Promise<void> {
   const phone = phoneOtpNumber(value);
-  const { error } = await client.auth.signInWithOtp({ phone, options: { channel: 'sms', shouldCreateUser: true } });
+  const { error } = await client.auth.signInWithOtp({ phone, options: { channel: 'sms', shouldCreateUser: false } });
   if (error) throw error;
 }
 
 export async function verifyPhoneOtp(client: SupabaseClient, value: string, token: string): Promise<void> {
   const phone = phoneOtpNumber(value);
-  if (!/^\d{6}$/.test(token.trim())) throw new Error('Enter the six-digit SMS code.');
+  if (!/^\d{6}$/.test(token.trim())) throw new Error('Enter the six-digit code from the voice call.');
   const { error } = await client.auth.verifyOtp({ phone, token: token.trim(), type: 'sms' });
   if (error) throw error;
 }

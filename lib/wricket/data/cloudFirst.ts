@@ -1,3 +1,4 @@
+import { tournamentOrganisersApi } from '@/lib/supabase/tournamentOrganisersApi';
 import {
   createCloudPlayer,
   createCloudTeam,
@@ -61,7 +62,7 @@ export async function createOnlineTeam(input: {
   userId: string;
 }): Promise<Team> {
   if (!input.tournament.cloudId) throw new Error('Tournament is not available online');
-  if (input.tournament.organizerProfileId !== input.userId) throw new Error('Only the tournament owner can add teams');
+  if (!await tournamentOrganisersApi.access(input.tournament.cloudId)) throw new Error('Organiser access required to add teams');
   const cloud = await createCloudTeam({
     tournamentId: input.tournament.cloudId,
     name: input.name,

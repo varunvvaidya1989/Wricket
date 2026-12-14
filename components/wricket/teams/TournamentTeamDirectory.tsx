@@ -14,7 +14,7 @@ import type { GeneratedFixtureSetup } from '@/lib/supabase/fixturesApi';
 import { TournamentCaptainInviteSheet, TournamentTeamEntryPanel } from '@/components/wricket/tournament/TournamentTeamEntry';
 import { tournamentTeamEntryApi } from '@/lib/supabase/tournamentTeamEntryApi';
 
-export function TournamentTeamDirectory({ teams, setup, plannedCount, canManage, onAdd, onRemove, tournamentId, accountId }: { teams: Team[]; setup: GeneratedFixtureSetup; plannedCount: number; canManage: boolean; onAdd: () => void; onRemove: (team: Team) => Promise<void>; tournamentId?: string; accountId?: string }) {
+export function TournamentTeamDirectory({ teams, setup, plannedCount, canManage, onAdd, onRemove, tournamentId, accountId, guestRosters, onGuestTeam }: { teams: Team[]; setup: GeneratedFixtureSetup; plannedCount: number; canManage: boolean; onAdd: () => void; onRemove: (team: Team) => Promise<void>; tournamentId?: string; accountId?: string; guestRosters?: ReadonlyMap<string, TeamRosterSummary>; onGuestTeam?: (team: Team) => void }) {
   const router = useRouter();
   const [rosters, setRosters] = useState<Map<string, TeamRosterSummary>>();
   const [placeholders, setPlaceholders] = useState<Set<string>>(new Set());
@@ -35,21 +35,22 @@ export function TournamentTeamDirectory({ teams, setup, plannedCount, canManage,
   };
   const teamIds = teams.flatMap(team => team.cloudId ? [team.cloudId] : []).join(',');
   useEffect(() => {
+    if (guestRosters) return;
     let active = true; setRosters(undefined); setError(undefined);
     Promise.all([teamManagementApi.listRosterSummaries(teamIds ? teamIds.split(',') : []), canManage && tournamentId ? tournamentTeamEntryApi.placeholderIds(tournamentId) : Promise.resolve(new Set<string>())]).then(([summaries, entries]) => { if (active) { setRosters(summaries); setPlaceholders(entries); } }).catch(cause => { if (active) setError(cause instanceof Error ? cause.message : 'Could not load rosters'); });
     return () => { active = false; };
-  }, [teamIds, teams, reload, canManage, tournamentId]);
+  }, [teamIds, teams, reload, canManage, tournamentId, guestRosters]);
   const sections = teamDirectorySections(teams, setup.groups);
   return <View style={styles.content}>
-    <View><Text variant="h1">{teams.length ? `${teams.length} ${teams.length === 1 ? 'team' : 'teams'}.` : 'Your tournament starts here.'}</Text><Text variant="h1">One competition.</Text><Text tone="muted" style={{ marginTop: 9 }}>{teams.length ? 'Meet the clubs taking the field.' : 'Add your tournament teams and build their rosters.'}</Text></View>
+    <View><Text variant="h1">{teams.length ? `${teams.length} ${teams.length === 1 ? 'team' : 'teams'}.` : guestRosters ? 'Teams coming soon.' : 'Your tournament starts here.'}</Text><Text variant="h1">One competition.</Text><Text tone="muted" style={{ marginTop: 9 }}>{teams.length ? 'Meet the clubs taking the field.' : guestRosters ? 'Teams appear when the organiser adds them.' : 'Add your tournament teams and build their rosters.'}</Text></View>
     {!canManage && tournamentId && accountId ? <TournamentTeamEntryPanel tournamentId={tournamentId} accountId={accountId} /> : null}
     {canManage ? <View style={{ gap: 10 }}>{teams.length < plannedCount ? <><Text variant="caption" tone="muted">{plannedCount - teams.length} {plannedCount - teams.length === 1 ? 'place' : 'places'} available</Text><Button title="Add tournament team" variant="secondary" onPress={onAdd} /></> : <Text variant="caption" tone="muted">All planned team places are filled.</Text>}</View> : null}
     {error ? <StateNotice error title="Roster counts unavailable" detail={error} action={{ label: 'Retry roster counts', onPress: () => setReload(value => value + 1) }} /> : null}
     {receipt ? <Text accessibilityLiveRegion="polite" variant="caption" tone="accent">{receipt}</Text> : null}
     {sections.map(section => <View key={section.id} style={{ gap: 13 }}><Text variant="overline" tone="muted">{section.title}</Text><Card style={{ paddingVertical: 0, paddingHorizontal: 15 }}>
       {section.teams.map((team, index) => {
-        const summary = team.cloudId ? rosters?.get(team.cloudId) : undefined;
-        return <View key={team.id} style={index > 0 ? styles.divider : undefined}><Pressable accessibilityRole="button" accessibilityLabel={`Open team ${team.name}`} disabled={!team.cloudId} onPress={() => router.push({ pathname: '/wricket/team/[id]', params: { id: team.cloudId! } })} style={styles.row}>
+        const summary = team.cloudId ? (guestRosters ?? rosters)?.get(team.cloudId) : undefined;
+        return <View key={team.id} style={index > 0 ? styles.divider : undefined}><Pressable accessibilityRole="button" accessibilityLabel={`Open team ${team.name}`} disabled={!team.cloudId} onPress={() => onGuestTeam ? onGuestTeam(team) : router.push({ pathname: '/wricket/team/[id]', params: { id: team.cloudId! } })} style={styles.row}>
           {team.logoUrl ? <Image source={{ uri: team.logoUrl }} style={styles.logo} /> : <TeamCrest name={team.name} blue={index % 2 === 1} />}
           <View style={{ flex: 1, minWidth: 0 }}><Text variant="bodyStrong">{team.name}</Text><Text variant="caption" tone="muted" style={{ marginTop: 4 }}>{summary ? `${summary.playerCount} ${summary.playerCount === 1 ? 'player' : 'players'}${summary.hasCaptain || !placeholders.has(team.cloudId ?? '') ? '' : ' · Captain needed'}` : error ? 'Roster unavailable' : 'Loading roster…'}</Text></View><DesignIcon name="arrow" size={17} />
         </Pressable>{canManage ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8, paddingBottom: 8 }}>{team.cloudId && placeholders.has(team.cloudId) && summary && !summary.hasCaptain ? <Button title="Invite captain" accessibilityLabel={`Invite captain for ${team.name}`} variant="secondary" size="sm" onPress={() => setInviting(team)} /> : null}<Button title="Remove team" accessibilityLabel={`Remove ${team.name} from tournament`} variant="ghost" size="sm" onPress={() => { setRemoving(team); setRemoveError(undefined); setReceipt(undefined); }} /></View> : null}</View>;

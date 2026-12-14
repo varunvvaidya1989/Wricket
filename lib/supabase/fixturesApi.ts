@@ -827,7 +827,7 @@ function teamNrr(teamId: string, matches: FixtureMatch[]): number {
   return (ballsFor ? runsFor / (ballsFor / 6) : 0) - (ballsAgainst ? runsAgainst / (ballsAgainst / 6) : 0);
 }
 
-function mapFixtureMatch(
+export function mapFixtureMatch(
   row: any,
   canonical?: {
     id: string;
@@ -899,7 +899,17 @@ async function getCanonicalMatches(
     ]);
   if (snapshotError) throw snapshotError;
   if (inningsError) throw inningsError;
-  const scoreByMatchId = new Map((snapshots ?? []).map(snapshot => {
+  return projectCanonicalFixtures(data, snapshots ?? [], innings ?? []);
+}
+
+export function projectCanonicalFixtures(
+  matches: { id: string; fixture_match_id: string; status: string; scheduled_at: string | null; venue: string | null;
+    result: Record<string, unknown> | null; team_a_id: string; team_b_id: string }[],
+  snapshots: { match_id: string; scoreboard: Record<string, unknown> | null }[],
+  innings: { match_id: string; batting_team_id: string; status: string; target: number | null;
+    total_runs: number; total_wickets: number; total_balls: number }[],
+) {
+  const scoreByMatchId = new Map(snapshots.map(snapshot => {
     const score = snapshot.scoreboard ?? {};
     return [snapshot.match_id, {
       runs: Number(score.total_runs ?? 0),
@@ -908,7 +918,7 @@ async function getCanonicalMatches(
     }];
   }));
   const currentInningsByMatch = new Map<string, { battingTeamId: string; target?: number }>();
-  for (const item of innings ?? []) {
+  for (const item of innings) {
     if (item.status === 'IN_PROGRESS') currentInningsByMatch.set(item.match_id, {
       battingTeamId: item.batting_team_id,
       target: item.target ?? undefined,
@@ -917,13 +927,13 @@ async function getCanonicalMatches(
   const totalsByMatchAndTeam = new Map<string, number>();
   const wicketsByMatchAndTeam = new Map<string, number>();
   const ballsByMatchAndTeam = new Map<string, number>();
-  for (const item of innings ?? []) {
+  for (const item of innings) {
     const key = `${item.match_id}:${item.batting_team_id}`;
     totalsByMatchAndTeam.set(key, (totalsByMatchAndTeam.get(key) ?? 0) + Number(item.total_runs ?? 0));
     wicketsByMatchAndTeam.set(key, (wicketsByMatchAndTeam.get(key) ?? 0) + Number(item.total_wickets ?? 0));
     ballsByMatchAndTeam.set(key, (ballsByMatchAndTeam.get(key) ?? 0) + Number(item.total_balls ?? 0));
   }
-  return new Map(data.map(match => {
+  return new Map(matches.map(match => {
     const teamARuns = totalsByMatchAndTeam.get(`${match.id}:${match.team_a_id}`) ?? 0;
     const teamBRuns = totalsByMatchAndTeam.get(`${match.id}:${match.team_b_id}`) ?? 0;
     // A super-over result can have level regulation totals. Fixture standings

@@ -14,6 +14,8 @@ const browser = await chromium.launch({ channel: 'chrome' });
 let activePage;
 try {
   for (const width of [320, 390, 1280]) {
+    // Pace hosted checks to avoid exhausting Hosting's request burst allowance.
+    if (origin.startsWith('https:')) await new Promise(resolve => setTimeout(resolve, 10000));
     const height = width === 320 ? 740 : width === 390 ? 844 : 900;
     const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' });
     const page = await context.newPage(); activePage = page;
@@ -66,7 +68,7 @@ try {
     await page.getByRole('button', { name: 'Create account', exact: true }).click();
     await expect(page.getByText('Enter at least two characters.', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'I already have an account', exact: true }).click();
-    await page.getByRole('button', { name: 'Use phone SMS code', exact: true }).click();
+    await page.getByRole('button', { name: 'Use voice call OTP', exact: true }).click();
     await expect(page.getByRole('textbox', { name: 'Indian mobile number (+91)', exact: true })).toBeVisible();
     await capture('phone');
     await page.getByRole('button', { name: 'Use email instead', exact: true }).click();

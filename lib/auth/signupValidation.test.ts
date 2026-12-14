@@ -33,4 +33,8 @@ describe('create account validation', () => {
       primarySportCode: 'CRICKET',
     })).toEqual({});
   });
+  it('rejects phone routes that cannot complete mandatory voice-call verification', () => {
+    const result = validateSignup({ displayName: 'Asha', email: 'asha@example.test', phoneE164: '+14155552671', password: 'password1', confirmPassword: 'password1', selectedSportCodes: ['CRICKET'], primarySportCode: 'CRICKET' });
+    expect(result.phone).toContain('Indian mobile');
+  });
 });

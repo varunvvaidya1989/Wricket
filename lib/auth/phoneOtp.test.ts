@@ -12,9 +12,9 @@ describe('Supabase phone OTP', () => {
     expect(phoneOtpNumber('+91 98765 43210')).toBe('+919876543210');
     for (const value of ['9876543210', '+14155552671', '+911234567890', '+91987654321']) expect(() => phoneOtpNumber(value)).toThrow();
   });
-  it('requests native SMS signup/sign-in without inventing identities or passwords', async () => {
+  it('only signs in existing phone identities and never creates a second account', async () => {
     const f = fixture(); await requestPhoneOtp(f.client, '+919876543210');
-    expect(f.signInWithOtp).toHaveBeenCalledExactlyOnceWith({ phone: '+919876543210', options: { channel: 'sms', shouldCreateUser: true } });
+    expect(f.signInWithOtp).toHaveBeenCalledExactlyOnceWith({ phone: '+919876543210', options: { channel: 'sms', shouldCreateUser: false } });
   });
   it('only submits valid codes to the Supabase verifier', async () => {
     const f = fixture();

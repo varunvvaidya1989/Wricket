@@ -165,7 +165,7 @@ export function TournamentsScreen({ embedded = false }: { embedded?: boolean } =
   };
 
   return <SectionScreen embedded={embedded}>
-    {!embedded ? <WricketHeader title="My tournaments" backTo="/wricket/my-wricket" /> : null}
+    {!embedded ? <WricketHeader title="Tournaments" backTo="/wricket/tournaments" /> : null}
     <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}
       refreshControl={<RefreshControl refreshing={syncing} onRefresh={() => void syncNow(true)} tintColor={colors.accent} />}>
       <View style={styles.intro}><Text variant="overline" tone="muted">ORGANISING AND FOLLOWING</Text><Text variant="h1" style={{ marginTop: 9 }}>Your competitions.</Text><Text tone="muted" style={{ marginTop: 9 }}>Fixtures, teams and results in one place.</Text></View>

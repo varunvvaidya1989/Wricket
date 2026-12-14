@@ -30,7 +30,7 @@ export default function TournamentMomentsScreen() {
         await syncTournamentData(auth.session.user.id);
         next = await getTournament(id) ?? await getTournamentByCloudId(id);
       }
-      if (!next) throw new Error('This tournament is unavailable to your account. Sign in or return to My cricket.');
+      if (!next) throw new Error('This tournament is unavailable to your account. Sign in or return to Tournaments.');
       setTournament(next); setError(undefined);
       setRefreshKey(current => current + 1);
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not load this tournament.'); }
@@ -40,7 +40,7 @@ export default function TournamentMomentsScreen() {
 
   return <Screen padded={false}>
     <Stack.Screen options={{ headerShown: false }} />
-    <WricketHeader title="Match Moments" backTo="/wricket/my-wricket" />
+    <WricketHeader title="Match Moments" backTo="/wricket/tournaments" />
     {loading && !tournament ? <SportStageLoader variant="section" message="Loading match moments" detail="Gathering photos, reactions, and highlights" /> : (
       <ScrollView keyboardShouldPersistTaps="handled" refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />} contentContainerStyle={styles.content}>
         {error ? <StateNotice error title="Moments unavailable" detail={error} action={{ label: 'Try again', onPress: () => void load() }} /> : null}

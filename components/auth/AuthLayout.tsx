@@ -59,7 +59,7 @@ export function AuthLink({ title, onPress, disabled, muted = false }: { title: s
 export function AuthMethods({ phone = false, onEmail, onPhone, disabled }: { phone?: boolean; onEmail: () => void; onPhone: () => void; disabled?: boolean }) {
   return <View style={styles.methods}>{([
     { label: 'Email', icon: 'email-outline', selected: !phone, action: onEmail, accessibility: 'Use email instead' },
-    { label: 'Phone', icon: 'cellphone', selected: phone, action: onPhone, accessibility: 'Use phone SMS code' },
+    { label: 'Voice call', icon: 'phone-outline', selected: phone, action: onPhone, accessibility: 'Use voice call OTP' },
   ] as const).map(method => <Pressable key={method.label} accessibilityRole="button" accessibilityLabel={method.accessibility} accessibilityState={{ selected: method.selected, disabled: Boolean(disabled) }} aria-pressed={method.selected} disabled={disabled} onPress={method.action} style={[styles.method, method.selected && styles.selected]}>
     <MaterialCommunityIcons name={method.icon} size={18} color={method.selected ? colors.text : colors.textMuted} />
     <StageText style={{ color: method.selected ? colors.text : colors.textMuted, fontFamily: 'Inter_600SemiBold', fontSize: 13 }}>{method.label}</StageText>

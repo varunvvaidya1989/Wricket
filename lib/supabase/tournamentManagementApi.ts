@@ -29,7 +29,7 @@ export const tournamentManagementApi = {
       organizer_phone: input.organizerPhone?.trim() || null, description: input.description?.trim() || null,
       social_media_url: input.socialMediaUrl?.trim() || null,
       settings: { ...(current.settings ?? {}), rewards: input.rewards?.trim() || null },
-    }).eq('id', input.cloudTournamentId);
+    }).eq('id', input.cloudTournamentId).select('id').single();
     if (error) throw error;
     await updateTournamentDetailsLocally(input.localTournamentId, input);
   },
@@ -45,7 +45,10 @@ export const tournamentManagementApi = {
     const response = await fetch(input.localUri);
     if (!response.ok) throw new Error(`Could not read the selected tournament ${input.kind}`);
     const extension = imageExtension(input.localUri);
-    const storagePath = `${input.ownerId}/${input.localTournamentId}/${input.kind}-${Date.now()}.${extension}`;
+    const { data: tournament, error: tournamentError } = await client.from('tournaments')
+      .select('created_by,source_local_id').eq('id', input.cloudTournamentId).single();
+    if (tournamentError) throw tournamentError;
+    const storagePath = `${tournament.created_by}/${tournament.source_local_id ?? input.cloudTournamentId}/${input.kind}-${Date.now()}.${extension}`;
     const { error: uploadError } = await client.storage.from('tournament-media').upload(
       storagePath,
       await response.arrayBuffer(),
@@ -55,7 +58,7 @@ export const tournamentManagementApi = {
     const url = client.storage.from('tournament-media').getPublicUrl(storagePath).data.publicUrl;
     const { error: updateError } = await client.from('tournaments')
       .update({ [input.kind === 'logo' ? 'logo_url' : 'banner_url']: url })
-      .eq('id', input.cloudTournamentId);
+      .eq('id', input.cloudTournamentId).select('id').single();
     if (updateError) {
       await client.storage.from('tournament-media').remove([storagePath]);
       throw updateError;

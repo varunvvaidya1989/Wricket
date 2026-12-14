@@ -59,10 +59,10 @@ export default function MyWricketScreen() {
           : <Text variant="caption" tone="muted" style={{ marginTop: 9 }}>{recordError ? 'Your record could not be loaded. Open Performance to retry.' : record ? 'Play your first match to build your record.' : 'Loading your record…'}</Text>}
       </View>
       <View>
-        {sections.filter(item => item.id !== 'performance').map(item => <LinkRow key={item.id} title={item.label} detail={item.detail} icon={item.icon}
+        {/* Tournaments have their own top-level section; the deep link ?section=tournaments still works. */}
+        {sections.filter(item => item.id !== 'tournaments').map(item => <LinkRow key={item.id} title={item.label} detail={item.detail} icon={item.icon}
           onPress={() => router.push({ pathname: '/wricket/my-wricket', params: { section: item.id } })} />)}
-        <LinkRow title="Create a tournament" detail="Bring your next competition together" icon="plus" onPress={() => router.push('/wricket/tournament/new')} />
-        <LinkRow title="Cricket profile" detail="Your account and linked player" icon="users" onPress={() => router.push('/wricket/me')} />
+        <LinkRow title="Cricket profile" detail="Your player role and linked cricket records" icon="users" onPress={() => router.push('/wricket/me')} />
       </View>
     </ScrollView>
   </Screen>;

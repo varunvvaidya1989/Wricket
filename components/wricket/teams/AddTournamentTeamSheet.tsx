@@ -77,7 +77,7 @@ export function AddTournamentTeamSheet({ visible, tournament, onClose, onSaved }
     }
   };
   const save = async () => {
-    if (busy.current || !entryMode || !auth.session || !tournament.cloudId || tournament.organizerProfileId !== auth.session.user.id) return;
+    if (busy.current || !entryMode || !auth.session || !tournament.cloudId) return;
     if (mode === 'CREATE' && (!name.trim() || !shortName.trim())) return;
     if (mode === 'REUSE' && (entryMode !== 'EXISTING_TEAMS' || !available?.some(team => team.id === selected))) return;
     busy.current = true;

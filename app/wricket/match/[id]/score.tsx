@@ -1,4 +1,3 @@
-import { svgDataUri } from '@/lib/wricket/presentation/svg';
 import { withScoringTransaction, type ScoringDatabase } from '@/lib/wricket/db/scoringTransaction';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -13,7 +12,6 @@ import {
   Platform,
 } from 'react-native';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { Image } from 'expo-image';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import Animated, {
   FadeIn,
@@ -38,7 +36,7 @@ import { MatchControls, type MatchControlCommand } from '@/components/wricket/sc
 import { configuredScoringUiVersion, pinnedScoringUiVersion, type ScoringUiVersion } from '@/lib/wricket/presentation/uiRelease';
 import { ScoringInputDeck } from '@/components/wricket/scoring/ScoringInputDeck';
 import { createScoringGate, restoredInputMode, SCORING_INPUT_KEY, type ScoringInputMode } from '@/lib/wricket/presentation/scoringInput';
-import { DesignIcon, TeamCrest } from '@/components/wricket/ui/DesignIcon';
+import { DesignIcon } from '@/components/wricket/ui/DesignIcon';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 import { colors, fonts } from '@/lib/wricket/presentation/design';
 import { spacing, radius } from '@/lib/theme/spacing';
@@ -80,9 +78,12 @@ import {
   ScoreAdjustmentKind,
   Team,
 } from '@/lib/wricket/domain/types';
-import { applyBall, formatOver, isInningsOver, runRate } from '@/lib/wricket/domain/scoring';
+import { applyBall, isInningsOver, runRate } from '@/lib/wricket/domain/scoring';
+import { declaredRunsEvent, runOutEvent } from '@/lib/wricket/domain/deliveryChoices';
+import { BroadcastScoreboard } from '@/components/wricket/broadcast/BroadcastGraphics';
+import { ballsFromLocal, creaseState } from '@/lib/wricket/presentation/broadcast';
 import { testMatchSituation } from '@/lib/wricket/domain/test-match';
-import { ballSymbol, batsmanLineFor, bowlerLineFor } from '@/lib/wricket/domain/stats';
+import { batsmanLineFor, bowlerLineFor } from '@/lib/wricket/domain/stats';
 import {
   CloudScoringSyncState,
   flushScoringEvents,
@@ -441,10 +442,8 @@ export default function ScoreScreen() {
   const nonStriker = live?.nonStrikerId ? xiBatting.find(p => p.userId === live.nonStrikerId) : null;
   const bowler = live?.bowlerId ? xiBowling.find(p => p.userId === live.bowlerId) : null;
 
-  const thisOverBalls = useMemo(() => {
-    if (!live) return [];
-    return balls.filter(b => b.overNo === live.overNo);
-  }, [balls, live]);
+  const broadcastBalls = useMemo(() => ballsFromLocal(balls), [balls]);
+  const scorerPartnership = useMemo(() => creaseState(broadcastBalls, id => id).partnership, [broadcastBalls]);
 
   const persistDelivery = useCallback(
     async (event: {
@@ -456,6 +455,8 @@ export default function ScoreScreen() {
       fielderId?: string;
       assistantFielderId?: string;
       rotateStrike?: boolean;
+      /** UI only: runs were declared by the umpire rather than run. */
+      declared?: boolean;
     }) => { return withScoringTransaction(async transaction => {
       if (!innings || !live || !live.strikerId || !live.nonStrikerId || !live.bowlerId) return;
 
@@ -654,12 +655,16 @@ export default function ScoreScreen() {
       insertedDelivery.current = false;
       try {
         await persistDelivery(event);
-        const label = event.isWicket ? 'Wicket' : event.extra
+        const runsText = `${event.runs} ${event.runs === 1 ? 'run' : 'runs'}`;
+        const label = event.isWicket
+          ? event.dismissalKind === 'RUN_OUT' && event.runs > 0 ? `Run out · ${runsText} completed` : 'Wicket'
+          : event.declared ? `Declared · ${runsText}`
+          : event.extra
           ? `${event.extra.replaceAll('_', ' ').toLowerCase()} · ${event.runs} additional runs`
-          : `${event.runs} ${event.runs === 1 ? 'run' : 'runs'}`;
+          : runsText;
         setDeliveryReceipt(`Recorded · ${label}`);
         if (event.isWicket) triggerFlash(colors.wicket);
-        else if (!event.extra && event.runs >= 4) triggerFlash(colors.accent);
+        else if (!event.extra && !event.declared && event.runs >= 4) triggerFlash(colors.accent);
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
         return true;
       } catch (cause) {
@@ -1101,31 +1106,31 @@ export default function ScoreScreen() {
 
 
 
-        <View style={styles.scoreBlock}>
+        <BroadcastScoreboard
+          compact
+          teamName={battingTeam.name}
+          contextLine={`Innings ${innings.sequence} · ${match.rules.oversPerInnings} overs`}
+          runs={live.totalRuns}
+          wickets={live.totalWickets}
+          legalBalls={live.legalBalls}
+          oversLimit={match.rules.oversPerInnings}
+          target={innings.target}
+          balls={broadcastBalls}
+          stats={[
+            { label: 'CRR', value: runRate(live.totalRuns, live.legalBalls).toFixed(2) },
+            innings.target
+              ? { label: 'RRR', value: requiredRate(innings.target - live.totalRuns, match.rules.oversPerInnings * 6 - live.legalBalls), tone: 'danger' }
+              : { label: 'EXTRAS', value: String(balls.reduce((sum, ball) => sum + ball.runsExtra, 0)) },
+            { label: 'P’SHIP', value: `${scorerPartnership.runs}(${scorerPartnership.balls})`, tone: 'gold' },
+          ]}
+          banner={innings.target ? `Need ${Math.max(0, innings.target - live.totalRuns)} from ${Math.max(0, match.rules.oversPerInnings * 6 - live.legalBalls)} balls` : undefined}
+        >
           <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, scoreFlashStyle]} />
-          <Image pointerEvents="none" style={StyleSheet.absoluteFill} contentFit="fill" source={{ uri: svgDataUri('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="#1e2c20"/><stop offset="1" stop-color="#0e1811"/></linearGradient></defs><path fill="url(#g)" d="M0 0h400v200H0z"/></svg>') }} />
-          <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 }}>
-            <Text variant="overline" tone="accent">● LIVE</Text>
-            <Text variant="overline" tone="muted">INNINGS {innings.sequence} · {match.rules.oversPerInnings} OVERS</Text>
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><Text variant="caption" style={{ flex: 1 }}>{battingTeam.name}</Text><TeamCrest name={battingTeam.name} /></View>
-          <Animated.View key={live.totalRuns + '-' + live.totalWickets} entering={reducedMotion ? undefined : FadeIn.duration(200)}>
-            <View accessibilityLabel={`Score ${live.totalRuns} for ${live.totalWickets}`} style={{ flexDirection: 'row', alignItems: 'baseline', gap: spacing.sm }}>
-              <Text style={{ fontFamily: fonts.display, fontSize: 43, lineHeight: 49.45, letterSpacing: -3 }}>{live.totalRuns}</Text>
-              <Text style={{ fontFamily: fonts.display, fontSize: 29, lineHeight: 36, color: '#9baf94', marginLeft: -8 }}>/{live.totalWickets}</Text>
-              <Text variant="mono" tone="muted">{formatOver(live.legalBalls)} / {match.rules.oversPerInnings} ov</Text>
-            </View>
-          </Animated.View>
-          <Text variant="caption" tone={innings.target ? 'accent' : 'muted'} style={{ marginTop: 4 }}>
-            {innings.target ? `Need ${Math.max(0, innings.target - live.totalRuns)} from ${Math.max(0, match.rules.oversPerInnings * 6 - live.legalBalls)} balls` : `${formatOver(live.legalBalls)} overs · CRR ${runRate(live.totalRuns, live.legalBalls).toFixed(2)}`}
-          </Text>
-          {testSituation.positionText && <Text variant="bodyStrong" style={{ marginTop: spacing.xs }}>
-            {testSituation.positionText}
-          </Text>}
-          {testSituation.followOnText && <Text variant="caption" tone="accent" style={{ marginTop: 2 }}>
-            {testSituation.followOnText}
-          </Text>}
-        </View>
+        </BroadcastScoreboard>
+        {testSituation.positionText || testSituation.followOnText ? <View style={styles.testSituation}>
+          {testSituation.positionText ? <Text variant="bodyStrong">{testSituation.positionText}</Text> : null}
+          {testSituation.followOnText ? <Text variant="caption" tone="accent">{testSituation.followOnText}</Text> : null}
+        </View> : null}
 
       <ScrollView style={styles.scoringWorkspace} contentContainerStyle={{ paddingBottom: 18 }} keyboardShouldPersistTaps="handled">
         <View style={styles.scoringContent}>
@@ -1181,8 +1186,6 @@ export default function ScoreScreen() {
             <Text variant="caption" tone="muted" style={{ flex: 1 }}>Bowling <Text variant="caption">{bowler?.name ?? 'Pick bowler'}</Text></Text>
             {bowlerLine ? <Text variant="mono">{bowlerLine.wickets}/{bowlerLine.runsConceded} <Text variant="caption" tone="muted">({bowlerLine.oversText})</Text></Text> : null}
           </Pressable>
-
-          <ThisOver balls={thisOverBalls} />
 
           <ScoringInputDeck uiVersion={uiVersion} mode={inputMode} onModeChange={selectInputMode} onAction={action => void onPadAction(action)}
             onControls={() => setInningsSettingsOpen(true)} onHistory={() => router.push({ pathname: '/wricket/match/[id]/live', params: { id: match.id, tab: 'commentary' } })}
@@ -1273,29 +1276,36 @@ export default function ScoreScreen() {
         striker={striker?.name ?? '?'}
         nonStriker={nonStriker?.name ?? '?'}
         fielders={xiBowling}
-        onConfirm={async ({ kind, outIsStriker, fielderId, assistantFielderId }) => {
+        onConfirm={async ({ kind, outIsStriker, fielderId, assistantFielderId, runOut }) => {
           const outPlayerId = outIsStriker ? live.strikerId! : live.nonStrikerId!;
-          const recorded = await recordBall({
-            runs: 0,
-            extra: null,
-            isWicket: true,
-            dismissalKind: kind,
-            outPlayerId,
-            fielderId,
-            assistantFielderId,
-          });
+          // Run outs keep any runs completed first, on any delivery type, and settle ends by whether the batters crossed.
+          const recorded = await recordBall(runOut
+            ? runOutEvent({ ...runOut, outPlayerId, fielderId, assistantFielderId })
+            : {
+                runs: 0,
+                extra: null,
+                isWicket: true,
+                dismissalKind: kind,
+                outPlayerId,
+                fielderId,
+                assistantFielderId,
+              });
           if (recorded) setWicketOpen(false);
         }}
       />
 
       <ExtrasSheet
         legalBalls={live.legalBalls}
+        striker={striker?.name}
         visible={extraOpen}
         saving={deliverySaving}
         error={deliveryError}
         onClose={() => { if (!scoringGate.busy) setExtraOpen(false); }}
         onConfirm={async ({ kind, runs, rotateStrike }) => {
-          if (await recordBall({ runs, extra: kind, isWicket: false, rotateStrike })) setExtraOpen(false);
+          const event = kind === 'DECLARED'
+            ? { ...declaredRunsEvent(runs, rotateStrike ?? false), declared: true }
+            : { runs, extra: kind, isWicket: false, rotateStrike };
+          if (await recordBall(event)) setExtraOpen(false);
         }}
       />
     </Screen>
@@ -1317,17 +1327,9 @@ function PlayerLine({ name, marker, runs, balls, onPress }: {
   </Pressable>;
 }
 
-function ThisOver({ balls }: { balls: Ball[] }) {
-  const visibleBalls = balls.slice(-8);
-  return <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-    <Text variant="overline" tone="muted" style={{ marginRight: 4 }}>THIS OVER</Text>
-    {visibleBalls.map(ball => <View key={ball.id} style={{ width: 29, height: 29, borderRadius: 15, alignItems: 'center', justifyContent: 'center',
-      borderWidth: 1, borderColor: ball.isWicket ? '#694437' : ball.runsBat >= 4 ? '#6b9645' : '#39493b',
-      backgroundColor: ball.isWicket ? '#2c211c' : ball.runsBat >= 4 ? '#334a25' : '#1b271c' }}>
-      <Text style={{ fontFamily: fonts.mono, fontSize: 10, color: ball.isWicket ? colors.danger : colors.text }}>{ballSymbol(ball)}</Text>
-    </View>)}
-    {Array.from({ length: Math.max(0, 6 - visibleBalls.length) }, (_, i) => <View key={i} style={{ width: 29, height: 29, borderRadius: 15, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.border, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface }}><Text tone="dim">·</Text></View>)}
-  </View>;
+/** Required run rate, or an em dash once no balls remain. */
+function requiredRate(runsNeeded: number, ballsLeft: number): string {
+  return ballsLeft > 0 ? (Math.max(0, runsNeeded) * 6 / ballsLeft).toFixed(2) : '—';
 }
 
 function PickPlayersSheet({
@@ -1470,6 +1472,7 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.sm,
     gap: 11,
   },
+  testSituation: { paddingHorizontal: 18, paddingTop: 8, gap: 2 },
   scoreBlock: {
     paddingHorizontal: 18,
     paddingTop: 13,

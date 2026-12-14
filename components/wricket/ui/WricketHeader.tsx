@@ -11,26 +11,31 @@ export function WricketHeader({ title, backTo, onBack, children }: { title: stri
   const router = useRouter();
   const auth = useAuth();
   const initials = (auth.profile?.displayName ?? 'My account').split(/\s+/).map(part => part[0]).slice(0, 2).join('').toUpperCase();
+  const switchSport = () => router.push({ pathname: '/switch-sport', params: { current: 'CRICKET' } });
   return <View style={styles.header}>
     {backTo ? <Pressable accessibilityRole="button" accessibilityLabel="Go back" style={styles.action}
       onPress={onBack ?? (() => router.canGoBack() ? router.back() : router.replace(backTo))}>
       <DesignIcon name="back" />
     </Pressable> : null}
-    {title === 'Wricket' ? <Text style={styles.wordmark}>wricket<Text style={styles.wordmark} tone="accent"> /</Text></Text>
+    {title === 'Wricket' ? <Pressable accessibilityRole="button" accessibilityLabel="Wricket, cricket on SportStage. Switch sport" onPress={switchSport} style={styles.wordmarkPress}>
+      <Text style={styles.wordmark}>wricket<Text style={styles.wordmark} tone="accent"> /</Text></Text>
+    </Pressable>
       : <Text variant="h3" style={styles.title}>{title}</Text>}
     {children}
-    {!backTo ? <Pressable accessibilityRole="button" accessibilityLabel="Switch sport" onPress={() => router.push({ pathname: '/switch-sport', params: { current: 'CRICKET' } })} style={styles.action}>
+    {!backTo ? <Pressable accessibilityRole="button" accessibilityLabel="Switch sport" onPress={switchSport} style={styles.action}>
       <DesignIcon name="grid" />
     </Pressable>
     : null}
-    {!backTo ? <Pressable accessibilityRole="button" accessibilityLabel="Open account" onPress={() => router.push('/account')} style={styles.action}>
+    {/* Same destination as the avatar in every other SportStage sport. */}
+    {!backTo ? <Pressable accessibilityRole="button" accessibilityLabel="Your profile" onPress={() => router.push('/profile')} style={styles.action}>
       <View style={styles.avatar}><Text style={styles.initials}>{initials}</Text></View>
     </Pressable> : null}
   </View>;
 }
 const styles = StyleSheet.create({
   header: { minHeight: 64, paddingHorizontal: 18, paddingVertical: 10, flexDirection: 'row', alignItems: 'center', gap: 5 },
-  wordmark: { fontFamily: fonts.display, fontSize: 29, lineHeight: 36, letterSpacing: -1.7, flex: 1 },
+  wordmark: { fontFamily: fonts.display, fontSize: 29, lineHeight: 36, letterSpacing: -1.7 },
+  wordmarkPress: { flex: 1, minHeight: 44, justifyContent: 'center' },
   avatar: { width: 33, height: 33, borderRadius: 17, borderWidth: 1, borderColor: '#65755d', backgroundColor: '#34472f', alignItems: 'center', justifyContent: 'center' },
   initials: { fontFamily: fonts.mono, fontSize: 10, color: '#daf8c2' },
   title: { flex: 1, flexShrink: 1, paddingVertical: spacing.sm },

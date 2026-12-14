@@ -25,6 +25,8 @@ import { colors } from '@/lib/wricket/presentation/design';
 import { radius, spacing } from '@/lib/theme/spacing';
 import { DEFAULT_RULES, MatchFormat } from '@/lib/wricket/domain/types';
 import { formatOver } from '@/lib/wricket/domain/scoring';
+import { BroadcastCentre } from '@/components/wricket/broadcast/BroadcastGraphics';
+import { ballsFromCommentary } from '@/lib/wricket/presentation/broadcast';
 import { testMatchSituation } from '@/lib/wricket/domain/test-match';
 
 type FeedTab = 'summary' | 'squads' | 'commentary' | 'scorecard' | 'insights';
@@ -166,7 +168,7 @@ export default function CloudLiveMatchScreen() {
         contentContainerStyle={styles.feedContent}
       >
         {match.tournamentId ? <TournamentSponsors key={match.tournamentId} parent={{ kind: 'cricket', id: match.tournamentId }} placement="match" /> : null}
-        {tab === 'summary' && <><View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}><Pressable accessibilityRole="button" accessibilityLabel="Match info" onPress={() => setInfoOpen(true)} style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text variant="caption" tone="accent">Match info</Text><DesignIcon name="arrow" size={14} color={colors.accent} /></Pressable></View><Summary match={match} insights={insights} /></>}
+        {tab === 'summary' && <><View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}><Pressable accessibilityRole="button" accessibilityLabel="Match info" onPress={() => setInfoOpen(true)} style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6 }}><Text variant="caption" tone="accent">Match info</Text><DesignIcon name="arrow" size={14} color={colors.accent} /></Pressable></View><ViewerBroadcastCentre match={match} insights={insights} /><Summary match={match} insights={insights} /></>}
         {tab === 'squads' && <SquadsAndH2H match={match} context={context} failed={contextError} onMeetingPress={matchId => router.push({ pathname: '/wricket/match/[id]/live', params: { id: matchId } })} />}
         {tab === 'commentary' && <Commentary match={historyMatch ?? match} />}
         {tab === 'scorecard' && scorecard && <CompleteScorecard match={match} data={scorecard} squads={context?.squads ?? []} />}
@@ -279,6 +281,19 @@ function celebrationTheme(type: CelebrationType): {
   if (type === 'FOUR') return { background: '#032425', accent: colors.boundary, icon: 'run-fast' };
   if (type === 'SIX') return { background: '#2B1208', accent: colors.six, icon: 'motion' };
   return { background: '#09230E', accent: colors.accent, icon: 'trophy-award' };
+}
+
+/** Broadcast graphics for the innings in play: crease, win probability (in a chase), momentum and manhattan. */
+function ViewerBroadcastCentre({ match, insights }: { match: CloudLiveMatch; insights: MatchInsights }) {
+  const inningsId = match.innings?.id;
+  const balls = React.useMemo(() => ballsFromCommentary(match.commentary, inningsId), [match.commentary, inningsId]);
+  const names = React.useCallback((id: string) => match.playerNames[id] ?? 'Player', [match.playerNames]);
+  if (!match.innings || matchStatus(match.status).terminal) return null;
+  const batting = match.innings.battingTeamId === match.teamB.id ? match.teamB : match.teamA;
+  const bowling = batting.id === match.teamA.id ? match.teamB : match.teamA;
+  const fallback = DEFAULT_RULES[match.format as MatchFormat] ?? DEFAULT_RULES.TURF;
+  return <BroadcastCentre balls={balls} names={names} oversLimit={Number(match.rules.oversPerInnings ?? fallback.oversPerInnings)}
+    win={match.innings.target ? { batting: batting.shortName, bowling: bowling.shortName, battingPercent: insights.battingWinProbability } : undefined} />;
 }
 
 function Summary({ match, insights }: { match: CloudLiveMatch; insights: MatchInsights }) {

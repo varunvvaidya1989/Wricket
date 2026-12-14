@@ -1,4 +1,5 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
+import { useIsFocused } from '@react-navigation/native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
@@ -11,22 +12,69 @@ import { SportStageLoader } from '@/components/ui/SportStageLoader';
 import { Text } from '@/components/ui/Text';
 import { getTournamentByCloudId } from '@/lib/wricket/db/repo';
 import { syncTournamentData } from '@/lib/wricket/sync/tournamentSync';
+import { tournamentGuestWorkspaceApi, type GuestTournamentWorkspace } from '@/lib/supabase/tournamentGuestWorkspace';
+import { TournamentDetailContent, type TournamentTab } from '@/components/wricket/tournament/TournamentDetailScreen';
 import { colors } from '@/lib/theme/colors';
 import { radius, spacing } from '@/lib/theme/spacing';
 
+const cloudTournamentId = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+function browserTournamentId(): string | undefined {
+  if (typeof window === 'undefined' || window.location?.pathname !== '/tournament') return undefined;
+  const { search, hash } = window.location;
+  const queryStart = hash.indexOf('?');
+  // Expo Router can serialize the query after the browser fragment.
+  const query = search || (queryStart >= 0 ? hash.slice(queryStart) : '');
+  return new URLSearchParams(query).get('id') ?? undefined;
+}
+
 export default function SharedTournamentScreen() {
-  const { id } = useLocalSearchParams<{ id?: string }>();
+  const { id: routeId, tab } = useLocalSearchParams<{ id?: string; tab?: TournamentTab }>();
+  const id = typeof routeId === 'string' && cloudTournamentId.test(routeId) ? routeId : browserTournamentId() ?? routeId;
   const auth = useAuth();
   const router = useRouter();
+  const focused = useIsFocused();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(false);
+  const [guest, setGuest] = useState<{ id: string; tournament: GuestTournamentWorkspace | null }>();
+  const [guestError, setGuestError] = useState<string>();
+  const [refresh, setRefresh] = useState(0);
   const returnTo = id ? `/tournament?id=${encodeURIComponent(id)}` : '/tournament';
   const hasCricket = Boolean(auth.profile?.connectedSports.some(
     sport => sport.code === 'CRICKET' && sport.accessStatus === 'ACTIVE',
   ));
+  const needsProfile = Boolean(auth.session && (
+    auth.profile?.onboardingStatus !== 'COMPLETED' || !auth.profile.primarySport || auth.profile.detailsComplete === false
+  ));
+  const canOpenWorkspace = Boolean(auth.session && hasCricket && !needsProfile && !auth.authLinkError);
+  const useGuestView = !auth.loading && !canOpenWorkspace;
+  const validGuestId = typeof id === 'string' && cloudTournamentId.test(id);
+  const guestTournament = guest?.id === id ? guest?.tournament : undefined;
+  const guestHasLiveMatch = guestTournament?.matches.some(match =>
+    ['IN_PROGRESS', 'INNINGS_BREAK', 'FOLLOW_ON_DECISION'].includes(match.status)) ?? false;
+
+  useEffect(() => {
+    if (!focused || !validGuestId || !useGuestView) return;
+    let active = true;
+    setGuestError(undefined);
+    void tournamentGuestWorkspaceApi.get(id).then(tournament => {
+      if (active) setGuest({ id, tournament });
+    }).catch(() => {
+      if (!active) return;
+      setGuest(undefined);
+      setGuestError('Could not check tournament access. Try again.');
+    });
+    return () => { active = false; };
+  }, [focused, id, refresh, useGuestView, validGuestId]);
+
+  useEffect(() => {
+    if (!focused || !useGuestView || !guestHasLiveMatch) return;
+    const timer = setInterval(() => setRefresh(value => value + 1), 15000);
+    return () => clearInterval(timer);
+  }, [focused, guestHasLiveMatch, useGuestView]);
 
   const openTournament = useCallback(async () => {
-    if (!id || !auth.session || !hasCricket) return;
+    if (!id || !auth.session || !canOpenWorkspace) return;
     setLoading(true);
     setError(undefined);
     try {
@@ -38,31 +86,42 @@ export default function SharedTournamentScreen() {
       setError(cause instanceof Error ? cause.message : 'Could not open this tournament.');
       setLoading(false);
     }
-  }, [auth.session, hasCricket, id, router]);
+  }, [auth.session, canOpenWorkspace, id, router]);
 
   useEffect(() => { void openTournament(); }, [openTournament]);
 
-  if (loading) {
+  if (useGuestView && guestTournament) {
+    return <TournamentDetailContent key={id} id={guestTournament.tournament.id} linkedTab={tab}
+      guest={guestTournament} onGuestRefresh={() => setRefresh(value => value + 1)} />;
+  }
+
+  if (auth.loading || (useGuestView && validGuestId && guest?.id !== id && !guestError)) {
+    return <Screen padded={false}><SportStageLoader message="Opening tournament" /></Screen>;
+  }
+
+  if (canOpenWorkspace && loading) {
     return <Screen padded={false}><SportStageLoader message="Opening tournament stage" detail="Syncing tournament info, teams, captains, and fixtures" /></Screen>;
   }
 
+  const accessMessage = guestError ?? error ?? (
+    !validGuestId ? 'This tournament link is incomplete.'
+    : !auth.session ? 'Sign in to open this tournament.'
+    : needsProfile ? 'Complete your profile to open this tournament.'
+    : !hasCricket ? 'Add Cricket to your SportStage apps to view this tournament.'
+    : 'Preparing the complete tournament page.'
+  );
   return <Screen>
     <View style={styles.page}>
       <View style={styles.brandRow}><SportStageLogo size={54} /><View><Text variant="overline" tone="accent">SPORTSTAGE INVITE</Text><Text variant="caption" tone="muted">Every sport. One stage.</Text></View></View>
       <View style={styles.card}>
         <View style={styles.icon}><MaterialCommunityIcons name="trophy-outline" size={34} color={colors.gold} /></View>
         <Text variant="h1">Tournament shared with you</Text>
-        <Text tone="muted" style={styles.copy}>
-          {auth.session
-            ? hasCricket
-              ? error ?? 'Preparing the complete tournament page.'
-              : 'Add Cricket to your SportStage apps to view this tournament.'
-            : 'Sign in to view tournament information, teams, captains, fixtures, and live updates.'}
-        </Text>
-        {!id ? <Text variant="caption" tone="danger">This tournament link is incomplete.</Text> : null}
-        {!auth.session && id ? <Button title="Sign in to SportStage" onPress={() => router.push({ pathname: '/auth', params: { returnTo } })} fullWidth /> : null}
-        {auth.session && !hasCricket ? <Button title="Choose your sports" onPress={() => router.push('/apps')} fullWidth /> : null}
-        {auth.session && hasCricket && error ? <Button title="Try again" onPress={() => void openTournament()} fullWidth /> : null}
+        <Text tone="muted" style={styles.copy}>{accessMessage}</Text>
+        {!auth.session && validGuestId && !guestError ? <Button title="Sign in to SportStage" onPress={() => router.push({ pathname: '/auth', params: { returnTo } })} fullWidth /> : null}
+        {needsProfile && validGuestId && !guestError ? <Button title="Complete your profile" onPress={() => router.push({ pathname: '/onboarding', params: { returnTo } })} fullWidth /> : null}
+        {auth.session && !needsProfile && !hasCricket && !guestError ? <Button title="Choose your sports" onPress={() => router.push('/apps')} fullWidth /> : null}
+        {canOpenWorkspace && error ? <Button title="Try again" onPress={() => void openTournament()} fullWidth /> : null}
+        {guestError ? <Button title="Try again" onPress={() => setRefresh(value => value + 1)} fullWidth /> : null}
         <Pressable onPress={() => router.replace('/live')} style={styles.back}><MaterialCommunityIcons name="arrow-left" size={17} color={colors.textMuted} /><Text variant="caption" tone="muted">BACK TO LIVE SCORES</Text></Pressable>
       </View>
     </View>

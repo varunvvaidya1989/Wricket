@@ -1,10 +1,11 @@
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 import { resolve } from 'node:path';
 
 export default defineConfig({
   test: {
     environment: 'node',
     include: ['**/*.test.ts'],
+    exclude: [...configDefaults.exclude, '.e2e/**', 'dist/**'],
     // Migration suites each start a PostgreSQL WASM instance; bound resource contention.
     maxWorkers: 4,
   },

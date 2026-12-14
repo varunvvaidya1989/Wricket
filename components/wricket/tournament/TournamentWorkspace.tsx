@@ -26,6 +26,7 @@ export function TournamentWorkspace({ tournament, teamCount, setup, onAction }: 
       <LinkRow title="Teams & rosters" detail={model.teamDetail} icon="users" onPress={() => onAction('teams')} />
       <LinkRow title="Fixture plan" detail={model.fixtureDetail} icon="calendar" onPress={() => onAction('fixtures')} />
       <LinkRow title="Winning bracket" detail={model.bracketDetail} icon="branch" onPress={() => onAction('bracket')} />
+      <LinkRow title="Organiser access" detail="View organisers and manage shared access" icon="users" onPress={() => onAction('organisers')} />
       <LinkRow title="Scorer access" detail="Choose who can score tournament matches" icon="bat" onPress={() => onAction('scorers')} />
       <LinkRow title="Tournament details" detail="Venue, private contact and presentation" icon="settings" onPress={() => onAction('details')} />
       <LinkRow title="Sponsors" detail="Your tournament partners" icon="star" onPress={() => onAction('sponsors')} />

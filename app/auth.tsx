@@ -124,7 +124,7 @@ export default function AuthScreen() {
     <StageButton title="Use a different email" disabled={saving} onPress={() => { setMagicLinkSent(false); setAwaitingVerification(false); setFormError(undefined); }} />
   </StagePage>;
 
-  return <AuthLayout title={creating ? 'Join the game.' : 'Welcome back.'} description={creating ? 'One account for your teams, tournaments and sports.' : !passwordSignIn ? 'We’ll email you a one-time link. No password needed.' : returnTo && returnTo !== '/account' ? `Sign in to continue to ${task.toLowerCase()}.` : 'Your teams. Your tournaments. Your SportStage.'}>
+  return <AuthLayout title={creating ? 'Join the game.' : 'Welcome back.'} description={creating ? 'Create your account with email, then verify your Indian mobile number by voice call. Both methods will sign in to the same profile.' : !passwordSignIn ? 'We’ll email you a one-time link. No password needed.' : returnTo && returnTo !== '/account' ? `Sign in to continue to ${task.toLowerCase()}.` : 'Your teams. Your tournaments. Your SportStage.'}>
     {!creating ? <AuthMethods onEmail={() => undefined} onPhone={() => { setFormError(undefined); setPhoneSignIn(true); }} disabled={saving} /> : null}
     {creating ? <StageField editable={!saving} label="Display name" value={displayName} onChangeText={value => { setDisplayName(value); clearValidationField('displayName'); }} placeholder="Your player name" error={fieldErrors.displayName} /> : null}
     <StageField style={authInputStyle} editable={!saving} label="Email address" value={email} onChangeText={value => { setEmail(value); clearValidationField('email'); }} placeholder="you@example.com" keyboardType="email-address" autoComplete="email" autoCapitalize="none" autoCorrect={false} error={fieldErrors.email} />

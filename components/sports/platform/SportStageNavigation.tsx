@@ -17,7 +17,7 @@ export function SportStageNavigation({ sportId }: { sportId?: ScoringSportId }) 
   const openPrivate = (route: string) => auth.session ? router.push(route as Href) : router.push({ pathname: '/auth', params: { returnTo: route } });
   return <SafeAreaView role="navigation" accessibilityLabel={sportId ? `${SPORT_CONFIGS[sportId].name} navigation` : 'SportStage navigation'} edges={['top']} style={styles.safe}>
     <View style={styles.header}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Switch sport" onPress={() => router.push('/switch-sport')} style={styles.context}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Switch sport" onPress={() => router.push(sport ? { pathname: '/switch-sport', params: { current: sport.catalogCode } } : '/switch-sport')} style={styles.context}>
         <StageText variant="eyebrow" muted style={styles.contextLabel}>SPORTSTAGE / {sport ? 'YOUR SPORT' : 'ALL YOUR SPORTS'}</StageText>
         <View style={styles.name}><StageText variant="heading">{sportId ? SPORT_CONFIGS[sportId].name : 'SportStage'}</StageText><MaterialCommunityIcons name="chevron-down" size={20} color={colors.accent} /></View>
       </Pressable>

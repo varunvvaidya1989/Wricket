@@ -6,6 +6,7 @@ import { StageButton, StageIntro, StageList, StageNotice, StagePage, StageRow, S
 import { useGlobalProfile } from '@/hooks/useGlobalProfile';
 import { sportResultsApi, type MySportStatistic } from '@/lib/supabase/sportResultsApi';
 import { sportLetters } from '@/lib/sports/platform/connectedExperience';
+import { authErrorMessage } from '@/lib/supabase/authErrors';
 
 export default function GlobalProfileScreen() {
   const auth = useAuth();
@@ -18,6 +19,21 @@ export default function GlobalProfileScreen() {
   const [statsError, setStatsError] = useState<string>();
   const [statsLoading, setStatsLoading] = useState(true);
   const [statsAttempt, setStatsAttempt] = useState(0);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string>();
+  const signOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    setSignOutError(undefined);
+    try {
+      await auth.signOutCurrentDevice();
+      router.replace('/live');
+    } catch (cause) {
+      setSignOutError(authErrorMessage(cause, 'Could not sign out. Try again.'));
+    } finally {
+      setSigningOut(false);
+    }
+  };
   useEffect(() => {
     let active = true;
     setCloudStats([]); setStatsError(undefined); setStatsLoading(true);
@@ -48,6 +64,8 @@ export default function GlobalProfileScreen() {
       {!data.sports.length ? <StageNotice>No sports connected. Choose your sports in Account & privacy.</StageNotice> : null}
       <StageText variant="eyebrow" muted>YOUR ACCOUNT</StageText>
       <StageList><StageRow symbol="↗" title="Account & privacy" detail="Identity, connected sports and security" onPress={() => router.push('/account')} /><StageRow symbol="↗" title="Notifications" detail="Invitations and match updates" onPress={() => router.push('/notifications')} /><StageRow symbol="?" title="Help with a task" detail="How to use SportStage" onPress={() => router.push('/manual')} /></StageList>
+      {signOutError ? <StageNotice danger>{signOutError}</StageNotice> : null}
+      <StageButton title="Sign out" loading={signingOut} onPress={() => void signOut()} />
       </>}
     </> : null}
   </StagePage>;

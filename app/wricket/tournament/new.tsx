@@ -227,7 +227,7 @@ export default function NewTournamentScreen() {
   return <Screen padded={false} edges={['left', 'right', 'bottom']}>
     <Stack.Screen options={{ headerShown: false }} />
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <WricketHeader title="New tournament" backTo="/wricket/my-wricket" />
+      <WricketHeader title="New tournament" backTo="/wricket/tournaments" />
       <ScrollView ref={formRef} testID="new-tournament-form" onContentSizeChange={() => { if (error) formRef.current?.scrollToEnd({ animated: false }); }} contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         <View><Text variant="overline" tone="muted">BRING YOUR TEAMS TOGETHER</Text><Text variant="h1" style={{ marginTop: 8 }}>Set the stage.</Text></View>
         <Field onEdit={() => setError(undefined)} label="Tournament name" value={name} onChangeText={setName} editable={!saving} placeholder="Sunday League 2026" />

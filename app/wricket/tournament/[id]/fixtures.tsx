@@ -16,6 +16,7 @@ import { BracketProgression } from '@/components/wricket/fixtures/BracketProgres
 import { FixturePlanEditor } from '@/components/wricket/fixtures/FixturePlanEditor';
 import { fixtureFormatChoices, fixturePlan } from '@/lib/wricket/presentation/fixturePlan';
 import { ManualScheduleBuilder } from '@/components/wricket/fixtures/ManualScheduleBuilder';
+import { useTournamentAccess } from '@/hooks/useTournamentAccess';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { getTournament, getTournamentByCloudId, listTeams } from '@/lib/wricket/db/repo';
 import type { Team, Tournament } from '@/lib/wricket/domain/types';
@@ -42,6 +43,7 @@ export default function TournamentFixturesSetupScreen() {
   const router = useRouter();
   const auth = useAuth();
   const [tournament, setTournament] = useState<Tournament | null>(null);
+  const { access, loading: loadingAccess, error: accessError, retry: retryAccess } = useTournamentAccess(tournament?.cloudId);
   const [loadError, setLoadError] = useState<string>();
   const [teams, setTeams] = useState<Team[]>([]);
   const [selected, setSelected] = useState<FormatRecommendation>();
@@ -95,13 +97,13 @@ export default function TournamentFixturesSetupScreen() {
     if (!tournament?.cloudId || progressing.current) return;
     progressing.current = true;
     try {
-      if (tournament.organizerProfileId === auth.session?.user.id) {
+      if (access) {
         try { await fixturesApi.advanceTournamentIfReady(tournament.cloudId); setGenerationError(undefined); }
         catch (cause) { setGenerationError(cause instanceof Error ? cause.message : 'Could not advance the bracket.'); }
       }
       setSetup(await fixturesApi.getFixtureSetup(tournament.cloudId));
     } finally { progressing.current = false; }
-  }, [tournament?.cloudId, tournament?.organizerProfileId, auth.session?.user.id]);
+  }, [tournament?.cloudId, access]);
 
   useEffect(() => {
     if (!tournament?.cloudId) return;
@@ -327,7 +329,9 @@ export default function TournamentFixturesSetupScreen() {
   };
 
   if (!tournament || !selected) return <Screen padded={false}>{loadError ? <View style={{ padding: 18 }}><StateNotice error title="Fixture plan unavailable" detail={loadError} action={{ label: 'Try again', onPress: () => void load().catch(cause => setLoadError(cause instanceof Error ? cause.message : 'Could not load fixtures.')) }} /></View> : <SportStageLoader message="Building fixture control" detail="Loading stages, teams, and schedule rules" />}</Screen>;
-  if (tournament.organizerProfileId !== auth.session?.user.id) return <Screen padded={false}><WricketHeader title="Fixture plan" backTo="/wricket/my-wricket" /><View style={{ padding: 18, gap: 16 }}><Text variant="h1">Owner access required.</Text><Text tone="muted">Only the tournament owner can change fixtures and the winning bracket.</Text><Button title="View tournament" onPress={() => router.replace({ pathname: '/wricket/tournament/[id]', params: { id: tournament.id } })} /></View></Screen>;
+  if (loadingAccess) return <Screen><SportStageLoader variant="section" message="Checking organiser access" /></Screen>;
+  if (accessError) return <Screen><StateNotice error title="Access check failed" detail={accessError} action={{ label: 'Try again', onPress: retryAccess }} /></Screen>;
+  if (!access) return <Screen padded={false}><WricketHeader title="Fixture plan" backTo="/wricket/tournaments" /><View style={{ padding: 18, gap: 16 }}><Text variant="h1">Organiser access required.</Text><Text tone="muted">Ask the tournament owner for access to manage fixtures and the winning bracket.</Text><Button title="View tournament" onPress={() => router.replace({ pathname: '/wricket/tournament/[id]', params: { id: tournament.id } })} /></View></Screen>;
 
   const openFixtureMatch = (match: GeneratedFixtureSetup['matches'][number], edit: boolean) => {
     const teamA = teams.find(team => team.cloudId === match.teamA);
@@ -382,7 +386,7 @@ export default function TournamentFixturesSetupScreen() {
               setup={setup!}
               teams={teams}
               manual={manualSchedule}
-              canManage={tournament.organizerProfileId === auth.session?.user.id}
+              canManage={Boolean(access)}
               onUndo={undoGeneration}
               onResetKnockout={resetKnockout}
               undoing={saving}

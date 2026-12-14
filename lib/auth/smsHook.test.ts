@@ -30,6 +30,16 @@ describe('signed 2Factor Supabase SMS hook', () => {
   it('accepts Auth phone values without a leading plus', async () => {
     const f = fixture(); expect((await f.handler(signed({ ...payload, user: { phone: '919876543210' } }))).status).toBe(200);
   });
+  it('delivers a phone-linking code to the signed SMS destination instead of the old identity', async () => {
+    const f = fixture();
+    expect((await f.handler(signed({ user: { phone: '' }, sms: { otp: '123456', phone: '919876543210' } }))).status).toBe(200);
+    expect(decodeURIComponent(new URL(f.fetcher.mock.calls[0][0]).pathname)).toContain('/SMS/+919876543210/123456/');
+  });
+  it('does not fall back to a different identity when the signed destination is unsupported', async () => {
+    const f = fixture();
+    expect((await f.handler(signed({ ...payload, sms: { otp: '123456', phone: '+14155552671' } }))).status).toBe(400);
+    expect(f.fetcher).not.toHaveBeenCalled();
+  });
   it('denies missing, tampered and expired signatures before any provider request', async () => {
     const f = fixture();
     expect((await f.handler(new Request('https://example.invalid', { method: 'POST', body: JSON.stringify(payload) }))).status).toBe(401);

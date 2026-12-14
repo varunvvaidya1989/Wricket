@@ -8,6 +8,7 @@ import { SportStageLogo } from '@/components/branding/SportStageLogo';
 import { SponsorList } from '@/components/sponsors/SponsorList';
 import { useTournamentSponsors } from '@/hooks/useTournamentSponsors';
 import { sponsorsForPlacement } from '@/lib/sponsors/types';
+import type { TournamentSponsor } from '@/lib/sponsors/types';
 import { Button } from '@/components/wricket/ui/Button';
 import { Text } from '@/components/wricket/ui/Text';
 import { colors, palette } from '@/lib/wricket/presentation/design';
@@ -17,7 +18,7 @@ import { FORMAT_LABEL, type Team, type Tournament } from '@/lib/wricket/domain/t
 import type { FixtureMatch } from '@/lib/wricket/fixtures';
 import { TournamentLogo } from './TournamentLogo';
 
-const SPORTSTAGE_URL = 'https://sportstageapp.com';
+const SPORTSTAGE_URL = 'https://sportstageapp.expo.app';
 const EXPORT_WIDTH = 1080;
 
 interface TournamentShareBannerProps {
@@ -27,14 +28,19 @@ interface TournamentShareBannerProps {
   fixtureSetup: GeneratedFixtureSetup;
   visible: boolean;
   onClose: () => void;
+  guestSponsors?: TournamentSponsor[];
 }
 
-export function TournamentShareBanner({ tournament, teams, captainByTeamId, fixtureSetup, visible, onClose }: TournamentShareBannerProps) {
+export function TournamentShareBanner({ tournament, teams, captainByTeamId, fixtureSetup, visible, onClose, guestSponsors }: TournamentShareBannerProps) {
   const posterRef = useRef<View>(null);
   const [sharing, setSharing] = useState(false);
   const [shareError, setShareError] = useState<string>();
   const [posterSize, setPosterSize] = useState({ width: 0, height: 0 });
-  const { sponsors, loading: sponsorsLoading, error: sponsorsError, refresh: refreshSponsors } = useTournamentSponsors({ kind: 'cricket', id: tournament.cloudId ?? '' }, visible && Boolean(tournament.cloudId));
+  const sponsorData = useTournamentSponsors({ kind: 'cricket', id: tournament.cloudId ?? '' }, !guestSponsors && visible && Boolean(tournament.cloudId));
+  const sponsors = guestSponsors ?? sponsorData.sponsors;
+  const sponsorsLoading = !guestSponsors && sponsorData.loading;
+  const sponsorsError = guestSponsors ? undefined : sponsorData.error;
+  const refreshSponsors = sponsorData.refresh;
   const [loadedLogos, setLoadedLogos] = useState<ReadonlySet<string>>(new Set());
   const logosReady = sponsorsForPlacement(sponsors, 'share').every(sponsor => !sponsor.logoUrl || loadedLogos.has(sponsor.logoUrl));
   const shareUrl = tournament.cloudId ? `${SPORTSTAGE_URL}/tournament?id=${encodeURIComponent(tournament.cloudId)}` : undefined;
@@ -128,7 +134,7 @@ export function TournamentShareBanner({ tournament, teams, captainByTeamId, fixt
           </View>
         </ScrollView>
 
-        <Text variant="caption" tone="muted" style={styles.note}>The exported image includes every team, captain, and fixture plus a link that opens this tournament after SportStage sign-in.</Text>
+        <Text variant="caption" tone="muted" style={styles.note}>Anyone can open a public tournament link. Private tournament links require SportStage sign-in.</Text>
         <View style={styles.shareActions}>
           {shareError ? <Text accessibilityRole="alert" tone="danger">Could not share tournament: {shareError}</Text> : null}
           {sponsorsError ? <View><Text variant="caption" tone="danger">Load sponsors before exporting this card.</Text><Button title="Retry sponsors" variant="ghost" onPress={() => void refreshSponsors()} /></View> : null}

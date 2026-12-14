@@ -1,4 +1,4 @@
-import type { Session } from '@supabase/supabase-js';
+import type { Session, User } from '@supabase/supabase-js';
 import * as Linking from 'expo-linking';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
@@ -26,6 +26,7 @@ interface AuthContextValue {
   signOutCurrentDevice(): Promise<void>;
   saveProfile(displayName: string): Promise<void>;
   refreshProfile(): Promise<void>;
+  refreshSignInMethods(): Promise<User>;
   requestPasswordReset(email: string, returnTo?: string): Promise<void>;
   updatePassword(password: string, currentPassword?: string): Promise<void>;
   updateEmail(email: string): Promise<void>;
@@ -177,6 +178,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async refreshProfile() {
       if (!session) { setProfile(null); return; }
       setProfile(await getCloudProfile(session.user.id));
+    },
+    async refreshSignInMethods() {
+      const { data, error } = await getSupabaseClient().auth.getUser();
+      if (error) throw error;
+      if (!data.user || data.user.id !== session?.user.id) throw new Error('Sign in again to manage your login methods.');
+      setSession(current => current?.user.id === data.user.id ? { ...current, user: data.user } : current);
+      return data.user;
     },
     async requestPasswordReset(email, returnTo) {
       const { error } = await getSupabaseClient().auth.resetPasswordForEmail(email.trim(), {

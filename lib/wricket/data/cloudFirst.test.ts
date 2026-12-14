@@ -18,10 +18,12 @@ const repo = vi.hoisted(() => ({
   getTeam: vi.fn(),
   getUser: vi.fn(),
 }));
+const organisers = vi.hoisted(() => ({ access: vi.fn() }));
 
 vi.mock('@/lib/supabase/wricketSync', () => cloud);
 vi.mock('@/lib/wricket/db/syncRepo', () => cache);
 vi.mock('@/lib/wricket/db/repo', () => repo);
+vi.mock('@/lib/supabase/tournamentOrganisersApi', () => ({ tournamentOrganisersApi: organisers }));
 
 describe('cloud-first entity creation', () => {
   beforeEach(() => vi.clearAllMocks());
@@ -66,6 +68,24 @@ describe('cloud-first entity creation', () => {
       colorHex: '#fff000',
       userId: 'owner-id',
     })).rejects.toThrow('Tournament is not available online');
+    expect(cloud.createCloudTeam).not.toHaveBeenCalled();
+    expect(cache.mergeCloudTeam).not.toHaveBeenCalled();
+  });
+
+  it.each(['OWNER', 'ADMIN'])('creates a team after checking current %s access', async role => {
+    organisers.access.mockResolvedValue(role);
+    cloud.createCloudTeam.mockResolvedValue({ cloudId: 'team-id', createdAt: 123 });
+    repo.getTeam.mockResolvedValue({ id: 'team-id' });
+    await createOnlineTeam({ tournament: { id: 'local', cloudId: 'tournament-id', organizerProfileId: 'owner' } as never,
+      name: 'XI', shortName: 'XI', colorHex: '#123456', userId: 'member' });
+    expect(organisers.access).toHaveBeenCalledWith('tournament-id');
+    expect(cloud.createCloudTeam).toHaveBeenCalledWith(expect.objectContaining({ tournamentId: 'tournament-id', userId: 'member' }));
+  });
+
+  it('rejects revoked access before creating or caching a team', async () => {
+    organisers.access.mockResolvedValue(null);
+    await expect(createOnlineTeam({ tournament: { id: 'local', cloudId: 'tournament-id', organizerProfileId: 'member' } as never,
+      name: 'XI', shortName: 'XI', colorHex: '#123456', userId: 'member' })).rejects.toThrow('Organiser access required');
     expect(cloud.createCloudTeam).not.toHaveBeenCalled();
     expect(cache.mergeCloudTeam).not.toHaveBeenCalled();
   });

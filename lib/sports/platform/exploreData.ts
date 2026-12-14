@@ -2,6 +2,7 @@ import { globalSearchApi } from '@/lib/supabase/globalSearchApi';
 import { sportCompetitionApi } from '@/lib/supabase/sportCompetitionApi';
 import { sportRosterApi } from '@/lib/supabase/sportRosterApi';
 import type { SportPublicLiveSnapshot, SportUpcomingSnapshot } from '@/lib/supabase/sportDiscoveryApi';
+import { tournamentGuestApi } from '@/lib/supabase/tournamentGuestApi';
 import { sportHome, stageSports, type ExploreItem } from './connectedExperience';
 import { sportStageContent } from './sportLiveContent';
 
@@ -21,6 +22,14 @@ export function discoveryExploreItems(live: readonly SportPublicLiveSnapshot[], 
 function competitionItem(id: string, name: string, code: string, detail: string): ExploreItem {
   return { key: `competition:${code}:${id}`, kind: 'Competitions', title: name, detail: `${sportStageContent(code).name} · ${detail}`, sportCode: code,
     route: code === 'CRICKET' ? `/tournament?id=${encodeURIComponent(id)}` : `${sportHome(code)}/competition/${encodeURIComponent(id)}?mode=view` };
+}
+
+export async function loadExploreGuestTournaments(query: string): Promise<{ items: ExploreItem[]; partial: boolean }> {
+  const tournaments = await tournamentGuestApi.search(query);
+  return {
+    items: tournaments.map(({ id, name, location }) => competitionItem(id, name, 'CRICKET', location || 'Public tournament')),
+    partial: false,
+  };
 }
 
 // Every directory request retains its existing server-side visibility policy.

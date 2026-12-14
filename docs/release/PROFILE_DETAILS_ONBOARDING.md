@@ -1,5 +1,7 @@
 # First-time profile details
 
+19 November follow-up, deployed to web and Supabase: new setup now verifies email and phone on the same Auth account before completion. Existing contact-detail editing remains separate. See [linked login methods and rollout](LINKED_LOGIN_METHODS_2026-11-19.md) for verification and Android rollout status.
+
 New accounts complete `/onboarding` after sign-in. Name, contact phone, contact email and at least one sport with a primary sport are required. Age, country/state/city and profile photo are optional. Completion opens the primary sport's home page, including when authentication began from a match or invitation link. Returning users retain the normal return-link behavior. Account → Personal details reopens the form for later edits.
 
 Country, state and city options use the MIT-licensed `countrycitystatejson` library, with cities loaded per country. Changing country clears state/city; changing state clears city. Searchable pickers support Android and web. The library's geographic coverage determines available choices.

@@ -5,7 +5,7 @@ const TOURNAMENT_INVITE_RETURN_PATH = /^\/wricket\/tournament\/join\?token=[a-f0
 const SPORT_HOME_RETURN_PATH = /^\/(wricket|tennis|badminton|padel|table-tennis|pickleball)$/;
 const SPORT_COMPETITION_RETURN_PATH = /^\/(tennis|badminton|padel|table-tennis|pickleball)\/competition\/[A-Za-z0-9_-]+(?:\?(?:mode=view|section=(?:overview|matches|entries|standings|rules|manage|entrants|schedule|points|officials|resources|publish|advanced|recovery|organizers)))?$/;
 const SPORT_SETUP_RETURN_PATH = /^\/(wricket|tennis|badminton|padel|table-tennis|pickleball)\/match\/new$/;
-const PLATFORM_RETURN_PATHS = new Set(['/live', '/apps', '/explore', '/start-match', '/switch-sport', '/profile', '/account', '/feed', '/notifications']);
+const PLATFORM_RETURN_PATHS = new Set(['/live', '/apps', '/explore', '/start-match', '/switch-sport', '/profile', '/account', '/login-methods', '/feed', '/notifications']);
 
 export function safeAuthReturnTo(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;

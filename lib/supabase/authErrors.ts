@@ -20,6 +20,15 @@ export function authErrorMessage(cause: unknown, fallback = 'Something went wron
     account_deletion_media_remains: 'Some account files could not be removed. Your account is still available. Check your connection and try again.',
   };
   if (deletionMessages[raw]) return deletionMessages[raw];
+  if (raw === 'this phone is already linked. sign in to your existing sportstage account to add an email.') {
+    return 'This phone is already linked. Sign in to your existing account to add an email; do not create another account.';
+  }
+  if (raw === 'create your sportstage account with email first, then verify your phone.') {
+    return 'Create your account with email. You can add voice-call sign-in later in Sign-in methods.';
+  }
+  if (code === 'otp_signup_disabled' || (code === 'otp_disabled' && raw === 'signups not allowed for otp')) {
+    return 'This mobile number isn’t set up for voice-call sign-in. Please sign in with email, then update and verify your mobile number in Account & privacy → Sign-in methods.';
+  }
 
   const byCode: Record<string, string> = {
     invalid_credentials: 'The email or password is incorrect. Check both fields and try again.',
@@ -27,16 +36,16 @@ export function authErrorMessage(cause: unknown, fallback = 'Something went wron
     user_banned: 'This account is currently unavailable. Contact SportStage support for help.',
     email_exists: 'An account already exists with this email. Sign in or reset your password instead.',
     user_already_exists: 'An account already exists with this email. Sign in or reset your password instead.',
-    phone_exists: 'This phone number is already connected to another SportStage account.',
+    phone_exists: 'This phone is already connected to another account. Sign in to that account or contact support; accounts are not merged automatically.',
     weak_password: 'That password is too weak. Use at least eight characters and avoid common or compromised passwords.',
     same_password: 'Choose a password you have not used for this account before.',
     over_request_rate_limit: 'Too many attempts were made. Wait a few minutes before trying again.',
     over_email_send_rate_limit: 'A message was sent recently. Wait about a minute before requesting another email.',
-    over_sms_send_rate_limit: 'An SMS was requested recently. Wait a minute before requesting another code.',
+    over_sms_send_rate_limit: 'A phone code was requested recently. Wait a minute before requesting another call.',
     phone_provider_disabled: 'Phone sign-in is not available yet. Use email sign-in for now.',
-    sms_send_failed: 'Your SMS could not be sent. Wait a minute and try again, or use email sign-in.',
-    sms_hook_timeout: 'SMS delivery is taking longer than expected. Wait before requesting another code.',
-    hook_timeout: 'SMS delivery is taking longer than expected. Wait before requesting another code.',
+    sms_send_failed: 'Your OTP call could not be requested. Wait a minute and try again, or use email sign-in.',
+    sms_hook_timeout: 'Your OTP call is taking longer than expected. Wait before requesting another call.',
+    hook_timeout: 'Your OTP call is taking longer than expected. Wait before requesting another call.',
     otp_expired: 'This verification code or link has expired or was already used. Request a new one.',
     flow_state_expired: 'This sign-in session expired. Return to sign in and request a new link.',
     flow_state_not_found: 'This sign-in link is no longer valid. Request a new link and use the latest email.',

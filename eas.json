@@ -43,6 +43,13 @@
         "buildType": "apk"
       }
     },
+    "ios-simulator": {
+      "extends": "production",
+      "autoIncrement": false,
+      "ios": {
+        "simulator": true
+      }
+    },
     "production-recovery": {
       "extends": "production",
       "env": {
@@ -52,6 +59,9 @@
     "production": {
       "environment": "production",
       "autoIncrement": true,
+      "ios": {
+        "image": "macos-sequoia-15.6-xcode-26.0"
+      },
       "env": {
         "APP_ENV": "production",
         "EXPO_PUBLIC_ENABLE_NON_CRICKET_SPORTS": "true"

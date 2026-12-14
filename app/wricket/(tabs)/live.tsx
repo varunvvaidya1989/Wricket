@@ -11,7 +11,7 @@ import { CloudLiveMatch, LiveMatchCursor, liveMatchApi } from '@/lib/supabase/li
 import { MatchCard } from '@/components/wricket/my-wricket/MatchesSection';
 import { playerMatchesApi, PlayerMatchItem, playerMatchCategory } from '@/lib/supabase/playerMatchesApi';
 import { DesignIcon } from '@/components/wricket/ui/DesignIcon';
-import { SectionHeading } from '@/components/wricket/ui/DesignRows';
+import { LinkRow, SectionHeading } from '@/components/wricket/ui/DesignRows';
 import { CricketMatchCard } from '@/components/wricket/ui/CricketMatchCard';
 import { Button } from '@/components/wricket/ui/Button';
 import { MyCricketTasks } from '@/components/wricket/my-wricket/MyCricketTasks';
@@ -89,22 +89,31 @@ export default function HomeScreen() {
     updateTimersRef.current.clear();
   }, []);
   const openMatch = (id: string) => router.push({ pathname: '/wricket/match/[id]/live', params: { id } });
+  // First-time players have no history yet: show them where each cricket task lives.
+  const newToWricket = Boolean(auth.session) && !loading && !personalError && !personalMatches.length;
   return <Screen padded={false} edges={['left', 'right', 'bottom']}>
     <ScrollView refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />} contentContainerStyle={styles.content}>
       <View><Text variant="overline" tone="muted">{new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date())}</Text>
-        <Text variant="h1" style={{ marginTop: 8 }}>Good day for cricket.</Text></View>
+        <Text variant="h1" style={{ marginTop: 8 }}>Good day for cricket.</Text>
+        <Text tone="muted" style={{ marginTop: 8 }}>Score a match, run a tournament or follow live cricket.</Text></View>
       <Pressable accessibilityRole="button" accessibilityLabel="Score a match" style={styles.primary}
-        onPress={() => auth.session ? router.push('/wricket/match/new') : router.push('/account')}>
+        onPress={() => auth.session ? router.push('/wricket/match/new') : router.push({ pathname: '/auth', params: { returnTo: '/wricket/match/new' } })}>
         <DesignIcon name="plus" size={17} color={colors.accentInk} /><Text variant="bodyStrong" style={{ color: colors.accentInk }}>Score a match</Text>
       </Pressable>
       <MyCricketTasks compact />
-      <SectionHeading title="On the field" action="All matches" onPress={() => router.push({ pathname: '/wricket/my-wricket', params: { section: 'matches' } })} />
+      {newToWricket ? <View>
+        <SectionHeading title="Get started" />
+        <LinkRow title="Create a tournament" detail="Set up teams, fixtures and scoring for your competition" icon="trophy" onPress={() => router.push('/wricket/tournament/new')} />
+        <LinkRow title="Follow a tournament" detail="Find a competition you play in or support" icon="search" onPress={() => router.push('/wricket/tournaments')} />
+        <LinkRow title="Find players and teams" detail="Search people, squads and clubs" icon="users" onPress={() => router.push('/wricket/search')} />
+      </View> : null}
+      <SectionHeading title="Live now" />
       {loading && !matches.length ? <SportStageLoader variant="compact" message="Finding live cricket" detail="" /> : null}
       {matches.map(match => <CricketMatchCard key={match.id} match={match} onPress={() => openMatch(match.id)} />)}
       {!loading && !matches.length && !error ? <StateNotice title="The field is quiet." detail="Live matches will appear here when play begins." /> : null}
       {error ? <StateNotice error title="Live scores are unavailable" detail={error} action={{ label: 'Try again', onPress: () => void load() }} /> : null}
       {hasMore ? <Button title="More matches" variant="secondary" loading={loadingMore} onPress={() => void loadMore()} /> : null}
-      <SectionHeading title="Up next and recent" action="View all" onPress={() => router.push({ pathname: '/wricket/my-wricket', params: { section: 'matches' } })} />
+      <SectionHeading title="Your matches" action="View all" onPress={() => router.push({ pathname: '/wricket/my-wricket', params: { section: 'matches' } })} />
       {personalMatches.map(match => <MatchCard key={match.id} match={match} onPress={() => openMatch(match.id)} />)}
       {personalError ? <StateNotice error title="Match history unavailable" detail="Your upcoming and recent matches could not be loaded." action={{ label: 'Try again', onPress: () => void load() }} /> : !loading && !personalMatches.length ? <Text tone="muted">{auth.session ? 'No upcoming or recent matches in your playing history.' : 'Sign in to see your upcoming and recent matches.'}</Text> : null}
     </ScrollView>

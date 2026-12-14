@@ -13,6 +13,7 @@ import { tournamentParticipationApi, type PlayerAllocation } from '@/lib/supabas
 import { tournamentTeamEntryApi, type TournamentRosterPlayer } from '@/lib/supabase/tournamentTeamEntryApi';
 import { colors, fonts } from '@/lib/wricket/presentation/design';
 import type { PlayerRole } from '@/lib/wricket/domain/types';
+import type { PublicTournamentDirectory } from '@/lib/supabase/tournamentGuestWorkspace';
 import {
   PAYMENT_LABELS, PLAYING_ROLE_LABELS, tournamentRegistrationApi as api,
   type PlayerRegistration, type RegisteredTournamentPlayer, type RegistrationSettings,
@@ -20,6 +21,41 @@ import {
 
 const statusLabel = { PENDING: 'Pending review', APPROVED: 'Approved', REJECTED: 'Rejected', WITHDRAWN: 'Withdrawn' };
 const errorMessage = (cause: unknown) => cause && typeof cause === 'object' && 'message' in cause ? String(cause.message) : 'Could not update registrations. Try again.';
+
+function DirectoryHeading({ roster }: { roster: boolean }) {
+  return <View>
+    <Text variant="overline" tone="muted">PLAYER DIRECTORY</Text>
+    <Text variant="h1" style={{ marginTop: 8 }}>Meet the players.</Text>
+    <Text tone="muted" style={{ marginTop: 8 }}>{roster ? 'Players on participating team rosters appear here. Captains manage their squads.' : 'Approved registrations appear here. Team rosters are managed separately.'}</Text>
+  </View>;
+}
+
+export function PublicTournamentPlayers({ directory, onOpenTeams }: { directory: PublicTournamentDirectory | null; onOpenTeams: () => void }) {
+  const [search, setSearch] = useState('');
+  const [role, setRole] = useState<PlayerRole | 'ALL'>('ALL');
+  const roster = directory?.mode === 'EXISTING_TEAMS';
+  const players = directory?.players ?? [];
+  const filtered = players.filter(player => player.name.toLowerCase().includes(search.trim().toLowerCase()) && (role === 'ALL' || player.role === role));
+  return <View style={styles.page}>
+    <DirectoryHeading roster={roster} />
+    {!directory ? <StateNotice title="Registrations are not published" detail="The organiser will share entry details when the tournament is ready." /> : <>
+      {roster ? <Button title="View teams" variant="secondary" onPress={onOpenTeams} /> : <Card>
+        <Text variant="overline" tone="accent">{directory.open ? 'REGISTRATION OPEN' : 'REGISTRATION CLOSED'}</Text>
+        <Text variant="bodyStrong" style={{ marginTop: 10 }}>Player pool & auction</Text>
+        <Text variant="caption" tone="muted" style={{ marginTop: 6 }}>The organiser assigns teams after the auction.</Text>
+      </Card>}
+      <Text variant="overline" tone="muted">{players.length} {roster ? 'ROSTER' : 'REGISTERED'} PLAYER{players.length === 1 ? '' : 'S'}</Text>
+      <Input label="Search registered players" value={search} onChangeText={setSearch} placeholder="Search by player name" />
+      <RolePicker value={role} onChange={setRole} all />
+      {!filtered.length ? <StateNotice title={players.length ? 'No players match' : 'The player pool is taking shape'} detail={players.length ? 'Try another name or playing role.' : 'Players appear when the organiser publishes the directory.'} /> : filtered.map(player => <View key={player.id} style={styles.playerRow}>
+        <View style={styles.avatar}><DesignIcon name="users" size={19} color={colors.accent} /></View>
+        <View style={{ flex: 1 }}><Text variant="bodyStrong">{player.name}</Text><Text variant="caption" tone="muted">{PLAYING_ROLE_LABELS[player.role]}</Text>
+          {player.teamNames.length ? <Text variant="caption" tone="accent">{player.teamNames.join(', ')}{player.captain ? ' · Captain' : ''}{player.icon ? ' · Icon' : ''}</Text> : null}
+        </View>
+      </View>)}
+    </>}
+  </View>;
+}
 
 function useRegistrationData(tournamentId: string, accountId: string | undefined, owner: boolean) {
   const [settings, setSettings] = useState<RegistrationSettings | null>(null);
@@ -70,15 +106,14 @@ export function TournamentPlayers({ tournamentId, accountId, owner }: { tourname
   const [phone, setPhone] = useState('');
   const [note, setNote] = useState('');
   const [showForm, setShowForm] = useState(false);
-  const [confirmWithdraw, setConfirmWithdraw] = useState(false);
+  const [confirmWithdraw, setConfirmWithdraw] = useState<string>();
   const form = useRegistrationQuestions(tournamentId);
   const [answers, setAnswers] = useState<Record<string, string>>({});
-  const mine = data.applications.find(row => row.account_id === accountId);
-  const mineAllocation = data.allocations.find(row => row.registration_id === mine?.id);
+  const myApplications = data.applications.filter(row => row.account_id === accountId);
   const filtered = data.players.filter(player => player.display_name.toLowerCase().includes(search.trim().toLowerCase()) && (roleFilter === 'ALL' || player.playing_role === roleFilter));
-  const canSubmit = data.settings?.entry_mode === 'PLAYER_POOL' && data.settings.registration_open && data.settings.published_at && !mine;
+  const canSubmit = data.settings?.entry_mode === 'PLAYER_POOL' && data.settings.registration_open && data.settings.published_at && !myApplications.length;
   return <View style={styles.page}>
-    <View><Text variant="overline" tone="muted">PLAYER DIRECTORY</Text><Text variant="h1" style={{ marginTop: 8 }}>Meet the players.</Text><Text tone="muted" style={{ marginTop: 8 }}>{data.settings?.entry_mode === 'EXISTING_TEAMS' ? 'Players on participating team rosters appear here. Captains manage their squads.' : 'Approved registrations appear here. Team rosters are managed separately.'}</Text></View>
+    <DirectoryHeading roster={data.settings?.entry_mode === 'EXISTING_TEAMS'} />
     {data.error ? <StateNotice error title="Registration needs attention" detail={data.error} action={{ label: 'Refresh', onPress: () => void data.run(async () => undefined) }} /> : null}
     {data.loading ? <Text tone="muted">Loading registrations…</Text> : !data.settings ? <StateNotice title="Registrations are not published" detail="The organiser will share entry details when the tournament is ready." /> : data.settings.entry_mode === 'EXISTING_TEAMS' ?
       <View style={{ gap: 18 }}><Button title="View teams & applications" variant="secondary" onPress={() => router.setParams({ tab: 'teams' })} /><RosterPlayerDirectory players={data.rosterPlayers} /></View> : <>
@@ -87,10 +122,24 @@ export function TournamentPlayers({ tournamentId, accountId, owner }: { tourname
         {data.settings.fee_required ? <><Text variant="bodyStrong" style={{ marginTop: 12 }}>{data.settings.fee_label}</Text><Text variant="caption" tone="muted">Payment is handled outside Wricket. The organiser updates your payment flag.</Text>{data.settings.payment_instructions ? <Text variant="caption" style={{ marginTop: 8 }}>{data.settings.payment_instructions}</Text> : null}</> : <Text variant="caption" tone="muted" style={{ marginTop: 10 }}>No registration payment required.</Text>}
         {canSubmit && !showForm ? <Button title="Request to join" onPress={() => setShowForm(true)} style={{ marginTop: 14 }} /> : null}
       </Card>
-      {mine ? <Card><Text variant="overline" tone="muted">YOUR APPLICATION</Text><Text variant="h3" style={{ marginTop: 10 }}>{statusLabel[mine.status]}</Text><Text variant="caption" tone="muted" style={{ marginTop: 6 }}>Payment: {PAYMENT_LABELS[mine.payment_status]} · {PLAYING_ROLE_LABELS[mine.playing_role]}</Text>
-        <RegistrationAnswerSummary questions={form.questions} answers={mine.custom_answers} />
-        {mineAllocation ? <Text variant="caption" tone="accent" style={{ marginTop: 10 }}>Assigned to {data.teams.find(team => team.id === mineAllocation.team_id)?.name ?? 'a team'}. Contact the organiser before withdrawing.</Text> : (mine.status === 'PENDING' || mine.status === 'APPROVED') ? confirmWithdraw ? <View style={styles.actions}><Text variant="caption">Withdraw your tournament application?</Text><Button title="Confirm withdrawal" variant="danger" size="sm" loading={data.busy} onPress={() => void data.run(async () => { await api.withdraw(mine.id); setConfirmWithdraw(false); })} /><Button title="Keep application" variant="ghost" size="sm" disabled={data.busy} onPress={() => setConfirmWithdraw(false)} /></View> : <Button title="Withdraw application" variant="ghost" size="sm" disabled={data.busy} onPress={() => setConfirmWithdraw(true)} style={{ marginTop: 10 }} /> : null}
-      </Card> : null}
+      {myApplications.map(application => {
+        const allocation = data.allocations.find(row => row.registration_id === application.id);
+        return <Card key={application.id}>
+          <Text variant="overline" tone="muted">YOUR APPLICATION</Text>
+          {myApplications.length > 1 && application.players ? <Text variant="bodyStrong" style={{ marginTop: 6 }}>{application.players.display_name}</Text> : null}
+          <Text variant="h3" style={{ marginTop: 10 }}>{statusLabel[application.status]}</Text>
+          <Text variant="caption" tone="muted" style={{ marginTop: 6 }}>Payment: {PAYMENT_LABELS[application.payment_status]} · {PLAYING_ROLE_LABELS[application.playing_role]}</Text>
+          <RegistrationAnswerSummary questions={form.questions} answers={application.custom_answers} />
+          {allocation ? <Text variant="caption" tone="accent" style={{ marginTop: 10 }}>Assigned to {data.teams.find(team => team.id === allocation.team_id)?.name ?? 'a team'}. Contact the organiser before withdrawing.</Text>
+            : (application.status === 'PENDING' || application.status === 'APPROVED') && (confirmWithdraw === application.id
+              ? <View style={styles.actions}>
+                <Text variant="caption">Withdraw this tournament application?</Text>
+                <Button title="Confirm withdrawal" variant="danger" size="sm" loading={data.busy} onPress={() => void data.run(async () => { await api.withdraw(application.id); setConfirmWithdraw(undefined); })} />
+                <Button title="Keep application" variant="ghost" size="sm" disabled={data.busy} onPress={() => setConfirmWithdraw(undefined)} />
+              </View>
+              : <Button title="Withdraw application" variant="ghost" size="sm" disabled={data.busy} onPress={() => setConfirmWithdraw(application.id)} style={{ marginTop: 10 }} />)}
+        </Card>;
+      })}
       {showForm && canSubmit ? <Card style={{ gap: 14 }}><Text variant="h3">Your tournament form</Text><Text variant="caption" tone="muted">Your account name identifies you. Contact details and your note are visible only to you and the organiser.</Text>
         <Text variant="overline" tone="muted">PLAYING ROLE</Text><RolePicker value={role} onChange={setRole} disabled={data.busy} />
         <Input label="Registration contact number" value={phone} onChangeText={setPhone} keyboardType="phone-pad" maxLength={40} editable={!data.busy} placeholder="+91 98765 43210" />
@@ -102,7 +151,7 @@ export function TournamentPlayers({ tournamentId, accountId, owner }: { tourname
       <Text variant="overline" tone="muted">{data.players.length} REGISTERED PLAYER{data.players.length === 1 ? '' : 'S'}</Text>
       <Input label="Search registered players" value={search} onChangeText={setSearch} placeholder="Search by player name" />
       <RolePicker value={roleFilter} onChange={setRoleFilter} all />
-      {!filtered.length ? <StateNotice title={data.players.length ? 'No players match' : 'The player pool is taking shape'} detail={data.players.length ? 'Try another name or playing role.' : 'Players appear after the organiser approves their application.'} /> : filtered.map(player => <Pressable key={player.registration_id} accessibilityRole="button" accessibilityLabel={`View ${player.display_name}`} onPress={() => router.push({ pathname: '/wricket/user/[id]', params: { id: player.account_id } })} style={styles.playerRow}>
+      {!filtered.length ? <StateNotice title={data.players.length ? 'No players match' : 'The player pool is taking shape'} detail={data.players.length ? 'Try another name or playing role.' : 'Players appear after the organiser approves their application.'} /> : filtered.map(player => <Pressable key={player.registration_id} accessibilityRole="button" accessibilityLabel={`View ${player.display_name}`} onPress={() => router.push({ pathname: '/wricket/player/[id]', params: { id: player.player_id } })} style={styles.playerRow}>
         <View style={styles.avatar}><DesignIcon name="users" size={19} color={colors.accent} /></View><View style={{ flex: 1 }}><Text variant="bodyStrong">{player.display_name}</Text><Text variant="caption" tone="muted">{PLAYING_ROLE_LABELS[player.playing_role]}</Text>{data.allocations.filter(item => item.registration_id === player.registration_id).map(item => <Text key={item.registration_id} variant="caption" tone="accent">{data.teams.find(team => team.id === item.team_id)?.name}{item.captain_label ? ' · Captain' : ''}{item.icon_label ? ' · Icon' : ''}</Text>)}</View><DesignIcon name="arrow" size={17} />
       </Pressable>)}
     </>}

@@ -16,6 +16,7 @@ export function validateSignup(values: SignupValues): Partial<Record<SignupField
   if (!values.email.trim()) errors.email = 'Email is required.';
   else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email.trim())) errors.email = 'Enter a valid email address.';
   if (!values.phoneE164) errors.phone = 'Enter a valid country code and mobile number.';
+  else if (!/^\+91[6-9]\d{9}$/.test(values.phoneE164)) errors.phone = 'Voice-call login currently requires a valid Indian mobile number (+91).';
   if (!values.password) errors.password = 'Password is required.';
   else if (values.password.length < 8) errors.password = 'Use at least eight characters.';
   if (!values.confirmPassword) errors.confirmPassword = 'Confirm your password.';

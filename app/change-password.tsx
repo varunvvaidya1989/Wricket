@@ -31,7 +31,7 @@ export default function ChangePasswordScreen() {
     finally { submitting.current = false; setSaving(false); }
   };
   if (auth.session?.user.phone && !auth.session.user.email) return <StagePage focused title="Phone sign-in" footer={<StageButton primary title="Back to account" onPress={() => router.replace('/account')} />}>
-    <StageIntro eyebrow="PHONE SIGN-IN" title="You sign in with an SMS code." description="This phone-only account does not need a password." />
+    <StageIntro eyebrow="PHONE SIGN-IN" title="You sign in with a voice call OTP." description="Answer the automated call and enter the six-digit code you hear. This phone-only account does not need a password." />
   </StagePage>;
   return <StagePage focused title="Change password" footer={<StageButton primary title={saved ? 'Back to account' : 'Save password'} loading={saving} onPress={saved ? () => router.canGoBack() ? router.back() : router.replace('/account') : () => void save()} />}>
     <StageIntro eyebrow="SECURE YOUR ACCOUNT" title={saved ? 'Password updated.' : 'Choose a new password.'} description={saved ? 'You can now sign in using your new password.' : 'Confirm your current password, then choose a new password with at least eight characters.'} />

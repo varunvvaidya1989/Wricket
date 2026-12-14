@@ -6,6 +6,28 @@ Hosting subdomain is `sportstageapp`; omit `--dev-domain` when deploying.
 
 ## Latest verified deployment
 
+12 December 2026. Shared cricket organiser access is live in deployment **ugy1irgwf6** at **https://sportstageapp.expo.app**. Owners grant and remove co-organisers through **Manage tournament → Organiser access**. Co-organisers manage registrations, payment status, teams, fixtures, scorers and settings. The owner controls organiser access and tournament deletion.
+
+Supabase migration **20261212133954_shared_cricket_organisers** is applied and recorded. Production schema rehearsal and live owner/co-organiser permission checks passed. Preview and production each passed actual sign-in, grants, private tournament access, team creation, revocation and management denial after revocation, with responsive checks at 320/390/1280 widths and zero browser errors. Hosted JavaScript matches the tested export with SHA-256 **8316f94c0a6a853e1d60e60b9f1403863112d03f4f4446aba0a2a2d9f7034f0e**. Validation includes **1,024 tests / 174 files**, lint, strict types, project checks and web export. Security advisor comparison found zero added findings. Temporary accounts and the verification tournament were removed, and checksums across ten production business tables matched the pre-release snapshot. Web rollback is **mt5hs2tjh9**. Private deployment evidence is under `.e2e/shared-organisers-release/`.
+
+## Previous banner link deployment
+
+19 November 2026, tournament banner link: **23m7f368yy** is live. The complete tournament card, exported image footer and shared link now use `https://sportstageapp.expo.app/tournament?id=…`, preserving the tournament ID. Full gate passed **1,007 tests / 173 files**, lint, strict types, project checks and **122 routes**. Preview and production checks confirmed the new domain, matching exported/hosted bundles, HTTP 200 on the tournament route and retained isolation headers. Live bundle SHA-256: `73c2dd66c0b03f1d598a767d57b452d4d8ba9c6ddff1e5d5cee8c55cf766a8fe`. Rollback: **8t4tu4dhkp**. This release changes web hosting only; Android builds and Supabase were not changed. Private evidence: `.e2e/banner-link-release-2026-11-19/`.
+
+## Previous linked-login deployment
+
+19 November 2026, linked login methods: **8t4tu4dhkp** is live. Email-first signup verifies a phone by voice call on the same Auth account; existing phone-only users can verify an email through Account & privacy. The Supabase migration and signup hook are enabled. Full gate passed **997 tests / 172 files**, lint, strict types, project checks and **122 routes**. Preview and production passed six mocked linking/onboarding browser cases each at 320/390/1280 widths with zero browser errors/accessibility violations. Actual backend verification confirmed signup rejection and identity requirements, without sending verification messages. Live bundle SHA-256: `a94d6d198e010db771c729931c57aef30be74ef26acfecfdaa85d9c90f8969b2`. Web rollback: **vey2thn1np**; restore prior backend policy together if reverting new-account onboarding. Android 2.0.1 (15) is building separately. [Release record](release/LINKED_LOGIN_METHODS_2026-11-19.md).
+
+## Previous profile sign-out deployment
+
+18 November 2026, profile sign-out follow-up: **vey2thn1np** is live. **Sign out** is available directly below the profile account options, with busy/error handling and return to live scores. Full gate passed **976 tests / 170 files**, lint, strict types, project checks and **121 routes**. Preview and production passed actual sign-in/sign-out checks at 320/390/1280 widths, failed-sign-out retry and private-profile denial after logout, with zero browser errors/accessibility violations. Disposable accounts were removed. Live bundle SHA-256: `04f70bed65868cfba1ba9c9351a03fd70a65b5a2275c3546df2ac0e36d5cd29a`. Rollback: **vyfuuejdvi**. Android remains cancelled. [Release record](release/RELEASE_2026-11-18.md).
+
+## Previous voice-call OTP deployment
+
+18 November 2026, voice-call OTP follow-up: **vyfuuejdvi** is live. Login now explicitly offers **Voice call**, **Call me with an OTP**, instructions to answer the automated call and enter the six-digit code, and matching resend/error guidance. The production gate passed lint, strict types, **976 tests / 170 files**, project checks and **121 routes**. Preview and production voice-call flow checks passed at 320/390/1280 widths with zero browser errors/accessibility violations. Live bundle matches the export, SHA-256 `1925ced3f66d8f12307ac0a386b10dd7e5470362b12dd2cb1353abe0ae2f556d`. Rollback: **kr8x4nx5rx**. Android remains cancelled. [Release record](release/RELEASE_2026-11-18.md).
+
+## Previous sign-in design deployment
+
 18 November 2026, sign-in design follow-up: **kr8x4nx5rx** is live from source `410ebc8`. Compact Email/Phone selection, one primary action, larger fields, password visibility and dark autofill replace the former button stack. Full gate: 976 tests / 170 files, 121 routes. Local, preview and production auth checks passed at 320/390/1280 widths with the primary action above the fold and zero browser errors/accessibility violations. Preview also passed actual hosted sign-in/profile completion and fixture cleanup. Live bundle matches the export: SHA-256 `eb0a35e12dfc4e652e9693561e45bc6a33a048496c7332742348a8dcc3e3d9c5`. Rollback: **flc783c3w7**. [Release record](release/RELEASE_2026-11-18.md). Android was cancelled at the user's request and has not been submitted.
 
 ## Earlier November deployment

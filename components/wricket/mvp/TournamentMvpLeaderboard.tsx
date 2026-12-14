@@ -21,8 +21,9 @@ const metrics: LeaderboardMetric[] = ['MVP', 'Batting', 'Bowling', 'Fielding'];
 const contributionColors = [colors.accent, colors.gold, '#76a7cd'];
 const podiumGradient = svgDataUri('<svg xmlns="http://www.w3.org/2000/svg" width="110" height="135"><defs><linearGradient id="gold" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#312d1e"/><stop offset="1" stop-color="#1b221a"/></linearGradient></defs><rect width="110" height="135" fill="url(#gold)"/></svg>');
 
-export function TournamentMvpLeaderboard({ tournamentId, cloudTournamentId, completedMatches = 0 }: {
-  tournamentId: string; cloudTournamentId?: string; completedMatches?: number;
+export function TournamentMvpLeaderboard({ tournamentId, cloudTournamentId, completedMatches = 0, guestRows, onGuestMatch, onGuestRefresh }: {
+  tournamentId: string; cloudTournamentId?: string; completedMatches?: number; guestRows?: LeaderboardRow[];
+  onGuestMatch?: (id: string) => void; onGuestRefresh?: () => void;
 }) {
   const router = useRouter();
   const [rows, setRows] = useState<LeaderboardRow[]>([]);
@@ -35,7 +36,7 @@ export function TournamentMvpLeaderboard({ tournamentId, cloudTournamentId, comp
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   useFocusEffect(refresh);
   useEffect(() => {
-    if (!cloudTournamentId) return;
+    if (guestRows || !cloudTournamentId) return;
     const client = getSupabaseClient();
     let timer: ReturnType<typeof setTimeout>;
     const changed = () => { clearTimeout(timer); timer = setTimeout(refresh, 300); };
@@ -44,8 +45,9 @@ export function TournamentMvpLeaderboard({ tournamentId, cloudTournamentId, comp
       .on('postgres_changes', { event: '*', schema: 'public', table: 'match_mvp_results' }, changed)
       .subscribe();
     return () => { clearTimeout(timer); void client.removeChannel(channel); };
-  }, [cloudTournamentId, refresh]);
+  }, [cloudTournamentId, guestRows, refresh]);
   useEffect(() => {
+    if (guestRows) return;
     let cancelled = false;
     setLoading(true); setError(undefined);
     const load = async (): Promise<LeaderboardRow[]> => {
@@ -61,12 +63,13 @@ export function TournamentMvpLeaderboard({ tournamentId, cloudTournamentId, comp
       .catch(cause => { if (!cancelled) setError(cause instanceof Error ? cause.message : 'Could not load MVP standings.'); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [cloudTournamentId, completedMatches, revision, tournamentId]);
-  const ranked = useMemo(() => rankLeaderboard(rows, metric), [rows, metric]);
-  const rankedMatchCount = cloudTournamentId ? new Set(rows.flatMap(row => row.matchDetails.map(match => match.matchId))).size : completedMatches;
+  }, [cloudTournamentId, completedMatches, guestRows, revision, tournamentId]);
+  const displayedRows = guestRows ?? rows;
+  const ranked = useMemo(() => rankLeaderboard(displayedRows, metric), [displayedRows, metric]);
+  const rankedMatchCount = cloudTournamentId ? new Set(displayedRows.flatMap(row => row.matchDetails.map(match => match.matchId))).size : completedMatches;
   const unit = metric === 'MVP' ? 'PTS' : metric === 'Batting' ? 'RUNS' : metric === 'Bowling' ? 'WKTS' : 'ACTIONS';
   const value = (row: LeaderboardRow) => metric === 'MVP' ? leaderboardValue(row, metric).toFixed(2) : String(leaderboardValue(row, metric));
-  if (loading && !rows.length) return <Card><SportStageLoader variant="compact" message="Calculating tournament MVP" detail="" /></Card>;
+  if (!guestRows && loading && !rows.length) return <Card><SportStageLoader variant="compact" message="Calculating tournament MVP" detail="" /></Card>;
   return <View style={styles.stack}>
     <View><Text variant="overline" tone="muted">THROUGH {rankedMatchCount} COMPLETED MATCHES</Text>
       <Text variant="h1" style={{ marginTop: 9 }}>Tournament MVP.</Text>
@@ -95,17 +98,17 @@ export function TournamentMvpLeaderboard({ tournamentId, cloudTournamentId, comp
           <Text variant="caption" tone="muted">{row.playerOfTheMatchCount} player of the match / {row.topThreeCount} top-three finishes</Text>
           <Text variant="overline" tone="muted">MATCH CONTRIBUTIONS</Text>
           {row.matchDetails.length ? row.matchDetails.map(match => <Pressable key={match.matchId} accessibilityRole="button"
-            accessibilityLabel={`View scorecard against ${match.opponentName}`} style={styles.match} onPress={() => router.push({ pathname: '/wricket/match/[id]/scorecard', params: { id: match.matchId } })}>
+            accessibilityLabel={`View ${guestRows ? 'match summary' : 'scorecard'} against ${match.opponentName}`} style={styles.match} onPress={() => onGuestMatch ? onGuestMatch(match.matchId) : router.push({ pathname: '/wricket/match/[id]/scorecard', params: { id: match.matchId } })}>
             <View style={styles.identity}><Text variant="bodyStrong">vs {match.opponentName}</Text><Text variant="caption" tone="muted">{new Date(match.date).toLocaleDateString()} / {match.teamName}{match.playerOfMatch ? ' / POTM' : ''}</Text>
               <Text variant="caption" tone="dim">Bat {match.battingPoints.toFixed(2)} / Bowl {match.bowlingPoints.toFixed(2)} / Field {match.fieldingPoints.toFixed(2)}</Text></View>
             <Text variant="mono" tone="accent">{match.totalPoints.toFixed(2)}</Text><MaterialCommunityIcons name="chevron-right" size={18} color={colors.textMuted} /></Pressable>) : <Text tone="muted">Match details will be available after these records sync.</Text>}
-          <Pressable accessibilityRole="button" accessibilityLabel={`View ${row.playerName} performance`} style={styles.match} onPress={() => router.push({ pathname: '/wricket/stats', params: { playerId: row.playerId, playerName: row.playerName } })}><Text tone="accent">View player performance</Text><MaterialCommunityIcons name="chevron-right" size={18} color={colors.accent} /></Pressable>
+          {!guestRows ? <Pressable accessibilityRole="button" accessibilityLabel={`View ${row.playerName} performance`} style={styles.match} onPress={() => router.push({ pathname: '/wricket/stats', params: { playerId: row.playerId, playerName: row.playerName } })}><Text tone="accent">View player performance</Text><MaterialCommunityIcons name="chevron-right" size={18} color={colors.accent} /></Pressable> : null}
         </View> : null}
       </View>;
     })}</View> : null}
     <View style={styles.legend}>{['Batting', 'Bowling', 'Fielding'].map((label, index) => <View key={label} style={styles.legendItem}><View style={[styles.dot, { backgroundColor: contributionColors[index] }]} /><Text variant="caption" tone="muted">{label}</Text></View>)}</View>
     <Text variant="caption" tone="muted">{metric === 'MVP' ? 'MVP points retain full calculation precision. Displayed totals are rounded to two decimals. Tap a player to inspect their points breakdown.' : 'This view uses recorded tournament statistics from eligible completed matches. Change back to MVP to see contribution points.'}</Text>
-    <Button title={loading ? 'Refreshing leaderboard' : 'Refresh leaderboard'} disabled={loading} variant="secondary" onPress={refresh} />
+    <Button title={!guestRows && loading ? 'Refreshing leaderboard' : 'Refresh leaderboard'} disabled={!guestRows && loading} variant="secondary" onPress={onGuestRefresh ?? refresh} />
   </View>;
 }
 
