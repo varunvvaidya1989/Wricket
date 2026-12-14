@@ -29,8 +29,8 @@ import { BroadcastCentre } from '@/components/wricket/broadcast/BroadcastGraphic
 import { ballsFromCommentary } from '@/lib/wricket/presentation/broadcast';
 import { testMatchSituation } from '@/lib/wricket/domain/test-match';
 import { StreamPlayer } from '@/components/streaming/StreamPlayer';
-import { scoreBugSnapshot } from '@/components/streaming/streamViewModel';
-import { isLiveVideoEnabled } from '@/lib/streaming/contract';
+import { scoreBugSnapshot, watchLink } from '@/components/streaming/streamViewModel';
+import { isLiveVideoEnabled, type MatchStream } from '@/lib/streaming/contract';
 import { useMatchStream } from '@/lib/streaming/useMatchStream';
 
 type FeedTab = 'summary' | 'squads' | 'commentary' | 'scorecard' | 'insights';
@@ -54,6 +54,8 @@ export default function CloudLiveMatchScreen() {
   const [context, setContext] = useState<CloudMatchContext>();
   const [contextError, setContextError] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
+  // Viewer closed the video: stays closed for that stream, reopens for a new one.
+  const [closedStreamId, setClosedStreamId] = useState<string>();
   const [shareOpen, setShareOpen] = useState(share === '1');
   const [historyMatch, setHistoryMatch] = useState<CloudLiveMatch | null>(null);
   const [pendingUpdates, setPendingUpdates] = useState(false);
@@ -155,7 +157,9 @@ export default function CloudLiveMatchScreen() {
       <Stack.Screen options={{ headerShown: false }} /><WricketHeader title={`${match.teamA.shortName} vs ${match.teamB.shortName}`} backTo="/wricket/live">
         <Pressable accessibilityRole="button" accessibilityLabel="Share match" onPress={() => setShareOpen(true)} style={{ minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center' }}><DesignIcon name="share" /></Pressable>
       </WricketHeader>
-      {isLiveVideoEnabled() && liveVideo.stream ? <StreamPlayer stream={liveVideo.stream} score={streamScore} onRetry={liveVideo.reload} /> : null}
+      {isLiveVideoEnabled() && liveVideo.stream ? (closedStreamId === liveVideo.stream.id
+        ? <ReopenVideo stream={liveVideo.stream} onOpen={() => setClosedStreamId(undefined)} />
+        : <StreamPlayer stream={liveVideo.stream} score={streamScore} onRetry={liveVideo.reload} onClose={() => setClosedStreamId(liveVideo.stream?.id)} />) : null}
       <SpectatorMatchHeader match={match} result={spectatorResult(match)} />
       <View style={styles.stickyHeader}>
         {(realtimeError || error) && <Card style={{ borderColor: colors.danger }}>
@@ -871,6 +875,7 @@ function SkeletonRows() {
 }
 
 const styles = StyleSheet.create({
+  reopenVideo: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', marginHorizontal: 18, marginTop: 10, paddingHorizontal: 14, borderRadius: 999, backgroundColor: colors.accent, borderWidth: 1, borderColor: colors.accentInk },
   stickyHeader: {
     paddingHorizontal: 0,
     paddingTop: 0,
@@ -1011,3 +1016,13 @@ const styles = StyleSheet.create({
     borderRadius: 5,
   },
 });
+
+/** Shown after the viewer closes the video: one tap brings it back. */
+function ReopenVideo({ stream, onOpen }: { stream: MatchStream; onOpen: () => void }) {
+  const link = watchLink(stream);
+  if (!link) return null;
+  return <Pressable accessibilityRole="button" accessibilityLabel={link.accessibilityLabel} onPress={onOpen}
+    style={({ pressed }) => [styles.reopenVideo, pressed && { opacity: 0.8 }]}>
+    <Text variant="caption" style={{ color: colors.accentInk }}>▶ {link.label}</Text>
+  </Pressable>;
+}

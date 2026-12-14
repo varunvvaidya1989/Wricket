@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { MatchStream } from '@/lib/streaming/contract';
 import type { CloudLiveMatch, CloudMatchEvent } from '@/lib/supabase/liveMatchApi';
 
-import { hasLiveVideo, scoreBugAccessibilityLabel, scoreBugSnapshot, streamViewState, watchLink } from './streamViewModel';
+import { hasLiveVideo, scoreBugAccessibilityLabel, scoreBugSnapshot, streamViewState, videoFrameShape, watchLink } from './streamViewModel';
 
 const stream = (overrides: Partial<MatchStream>): MatchStream => ({
   id: 's1', matchId: 'm1', sport: 'CRICKET', status: 'LIVE', visibility: 'PUBLIC', createdAt: '2026-12-14T10:00:00Z',
@@ -93,5 +93,20 @@ describe('watchLink', () => {
     expect(watchLink({ status: 'CREATED' })).toBeUndefined();
     expect(watchLink({ status: 'FAILED', replayUrl: 'https://example.com/r.m3u8' })).toBeUndefined();
     expect(watchLink(undefined)).toBeUndefined();
+  });
+});
+
+describe('videoFrameShape', () => {
+  it('keeps the 16:9 frame until the size is known', () => {
+    for (const size of [undefined, null, { width: 0, height: 0 }, { width: Number.NaN, height: 720 }]) {
+      expect(videoFrameShape(size)).toEqual({ aspectRatio: 16 / 9, fullscreenOrientation: 'landscape' });
+    }
+  });
+  it('fits landscape video and goes landscape in fullscreen', () => {
+    expect(videoFrameShape({ width: 854, height: 480 })).toEqual({ aspectRatio: 854 / 480, fullscreenOrientation: 'landscape' });
+  });
+  it('gives upright phone video an upright box, capped at 3:4, and portrait fullscreen', () => {
+    expect(videoFrameShape({ width: 720, height: 1280 })).toEqual({ aspectRatio: 3 / 4, fullscreenOrientation: 'portrait' });
+    expect(videoFrameShape({ width: 900, height: 1000 })).toEqual({ aspectRatio: 0.9, fullscreenOrientation: 'portrait' });
   });
 });

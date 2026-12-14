@@ -108,3 +108,23 @@ export function watchLink(stream: Pick<MatchStream, 'status' | 'replayUrl'> | un
   if (stream?.status === 'ENDED' && stream.replayUrl) return { label: 'Watch replay', accessibilityLabel: 'Watch the replay of this match' };
   return undefined;
 }
+
+export interface VideoFrameShape {
+  /** Width / height of the player box. */
+  aspectRatio: number;
+  /** Fullscreen orientation that fits the picture. */
+  fullscreenOrientation: 'landscape' | 'portrait';
+}
+
+const WIDE: VideoFrameShape = { aspectRatio: 16 / 9, fullscreenOrientation: 'landscape' };
+
+/**
+ * Player shape for the picture actually received. Unknown sizes (web, not yet
+ * loaded) keep the 16:9 broadcast frame; upright phone video gets an upright
+ * box (capped at 3:4 so it doesn't push the score off screen) and portrait fullscreen.
+ */
+export function videoFrameShape(size: { width: number; height: number } | null | undefined): VideoFrameShape {
+  if (!size || !(size.width > 0) || !(size.height > 0)) return WIDE;
+  if (size.height > size.width) return { aspectRatio: Math.max(3 / 4, size.width / size.height), fullscreenOrientation: 'portrait' };
+  return { aspectRatio: size.width / size.height, fullscreenOrientation: 'landscape' };
+}

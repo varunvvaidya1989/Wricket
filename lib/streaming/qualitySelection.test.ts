@@ -15,9 +15,9 @@ import {
 } from './qualitySelection';
 
 describe('initial profile from a measured upload rate', () => {
-  it('defaults to Standard without a usable measurement', () => {
+  it('defaults to Data saver without a usable measurement', () => {
     for (const value of [undefined, null, 0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
-      expect(selectInitialProfile(value)).toBe('STANDARD');
+      expect(selectInitialProfile(value)).toBe('DATA_SAVER');
     }
   });
 

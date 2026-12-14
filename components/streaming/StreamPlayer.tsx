@@ -1,7 +1,7 @@
 import { useEvent, useEventListener } from 'expo';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { LivePill } from '@/components/wricket/broadcast/BroadcastGraphics';
 import { Button } from '@/components/wricket/ui/Button';
@@ -11,7 +11,7 @@ import { DEFAULT_SPOILER_DELAY_MS, resolveSpoilerDelay, smoothDelayMs, type Late
 import { colors, fonts } from '@/lib/wricket/presentation/design';
 
 import { StreamScoreBug, useSpoilerGuardedSnapshot } from './StreamScoreBug';
-import { streamViewState, type ScoreBugSnapshot } from './streamViewModel';
+import { streamViewState, videoFrameShape, type ScoreBugSnapshot, type VideoFrameShape } from './streamViewModel';
 
 /** Web plays HLS only where the browser does (Safari, Android Chrome, recent desktop Chrome/Edge). */
 function browserPlaysHls(): boolean {
@@ -24,11 +24,12 @@ function browserPlaysHls(): boolean {
  * with the spoiler-guarded score bug over the live picture and clear states
  * for starting, reconnecting, ended and unavailable.
  */
-export function StreamPlayer({ stream, score, onRetry }: { stream: MatchStream; score?: ScoreBugSnapshot; onRetry: () => void }) {
+export function StreamPlayer({ stream, score, onRetry, onClose }: { stream: MatchStream; score?: ScoreBugSnapshot; onRetry: () => void; onClose?: () => void }) {
   const hlsSupported = useMemo(browserPlaysHls, []);
   const [playerError, setPlayerError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [shape, setShape] = useState<VideoFrameShape>(() => videoFrameShape(undefined));
   const [delay, setDelay] = useState<{ ms: number; measured: boolean }>({ ms: DEFAULT_SPOILER_DELAY_MS, measured: false });
   const view = streamViewState(stream, { playerError, hlsSupported });
 
@@ -60,9 +61,9 @@ export function StreamPlayer({ stream, score, onRetry }: { stream: MatchStream; 
   };
 
   return <View style={styles.frame}>
-    <View style={styles.video} accessibilityLabel={view.kind === 'replay' ? 'Match replay video' : 'Live match video'}>
+    <View style={[styles.video, { aspectRatio: shape.aspectRatio, maxWidth: shape.fullscreenOrientation === 'portrait' ? 420 : 720 }]} accessibilityLabel={view.kind === 'replay' ? 'Match replay video' : 'Live match video'}>
       {view.source ? <VideoSurface key={`${view.source}#${attempt}`} source={view.source} live={view.kind !== 'replay'}
-        onError={() => setPlayerError(true)} onPlayingChange={setPlaying} onLatency={onLatency} /> : null}
+        onError={() => setPlayerError(true)} onPlayingChange={setPlaying} onLatency={onLatency} onShape={setShape} fullscreenOrientation={shape.fullscreenOrientation} /> : null}
       {view.showScoreBug && shownScore ? <StreamScoreBug snapshot={shownScore} /> : null}
       {view.title ? <View style={[styles.message, view.source ? styles.messageOverVideo : null]} accessibilityLiveRegion="polite">
         {view.kind === 'reconnecting' ? <ActivityIndicator color={colors.accent} /> : null}
@@ -78,12 +79,16 @@ export function StreamPlayer({ stream, score, onRetry }: { stream: MatchStream; 
           : view.kind === 'replay' ? 'Recording of this match'
             : 'Panels below are live data'}
       </Text>
+      {onClose ? <Pressable accessibilityRole="button" accessibilityLabel="Close video and stop watching" onPress={onClose} hitSlop={8} style={({ pressed }) => [styles.close, pressed && { opacity: 0.7 }]}>
+        <Text style={styles.closeText}>✕ Close video</Text>
+      </Pressable> : null}
     </View>
   </View>;
 }
 
-function VideoSurface({ source, live, onError, onPlayingChange, onLatency }: {
+function VideoSurface({ source, live, onError, onPlayingChange, onLatency, onShape, fullscreenOrientation }: {
   source: string; live: boolean; onError: () => void; onPlayingChange: (playing: boolean) => void; onLatency: (sample: LatencySample) => void;
+  onShape: (shape: VideoFrameShape) => void; fullscreenOrientation: VideoFrameShape['fullscreenOrientation'];
 }) {
   const player = useVideoPlayer({ uri: source, contentType: 'hls' }, created => {
     created.muted = false;
@@ -95,19 +100,24 @@ function VideoSurface({ source, live, onError, onPlayingChange, onLatency }: {
   useEffect(() => { if (status === 'error') onError(); }, [onError, status]);
   useEffect(() => { onPlayingChange(isPlaying); }, [isPlaying, onPlayingChange]);
   useEffect(() => () => onPlayingChange(false), [onPlayingChange]);
+  // Native players report the picture size; web doesn't, so it keeps the 16:9 frame.
+  useEventListener(player, 'videoTrackChange', ({ videoTrack }) => {
+    const next = videoFrameShape(videoTrack?.size);
+    onShape(next);
+  });
   useEventListener(player, 'timeUpdate', payload => {
     if (live) onLatency({ offsetFromLiveSeconds: payload.currentOffsetFromLive, liveTimestampMs: payload.currentLiveTimestamp, now: Date.now() });
   });
   return <>
     <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="contain" nativeControls
-      fullscreenOptions={{ enable: true, orientation: 'landscape' }} allowsPictureInPicture />
+      fullscreenOptions={{ enable: true, orientation: fullscreenOrientation }} allowsPictureInPicture />
     {status === 'loading' ? <View pointerEvents="none" style={styles.spinner}><ActivityIndicator color={colors.accent} accessibilityLabel="Loading video" /></View> : null}
   </>;
 }
 
 const styles = StyleSheet.create({
   frame: { backgroundColor: '#000000', borderBottomWidth: 1, borderColor: colors.border },
-  video: { width: '100%', maxWidth: 720, alignSelf: 'center', aspectRatio: 16 / 9, backgroundColor: '#000000', overflow: 'hidden' },
+  video: { width: '100%', alignSelf: 'center', backgroundColor: '#000000', overflow: 'hidden' },
   message: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, gap: 4, backgroundColor: '#07100b' },
   messageOverVideo: { backgroundColor: 'rgba(7, 16, 11, 0.6)' },
   messageTitle: { textAlign: 'center' },
@@ -115,5 +125,7 @@ const styles = StyleSheet.create({
   spinner: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
   caption: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 18, paddingVertical: 7, backgroundColor: colors.bg },
   captionBadge: { fontFamily: fonts.mono, fontSize: 9, letterSpacing: 1.4, color: colors.textMuted, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999, borderWidth: 1, borderColor: colors.border },
+  close: { minHeight: 32, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 999, borderWidth: 1, borderColor: colors.border },
+  closeText: { fontFamily: fonts.mono, fontSize: 10, letterSpacing: 0.6, color: colors.text },
   captionText: { flex: 1, fontFamily: fonts.mono, fontSize: 9, letterSpacing: 0.4, color: colors.textDim },
 });

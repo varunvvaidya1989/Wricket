@@ -35,11 +35,13 @@ export function requiredUploadBps(profile: QualityProfile): number {
 
 /**
  * Profile for a measured upload rate in bits per second. Without a usable
- * measurement, Standard is the default (plan §4).
+ * measurement, Data saver is the default: grounds rarely have the steady
+ * 3+ Mbps upload Standard needs, and a backlog makes the phone drop video
+ * (first device test, 2026-12-14). The streamer can still pick Standard.
  */
 export function selectInitialProfile(measuredUploadBps?: number | null): QualityProfileId {
   if (measuredUploadBps === undefined || measuredUploadBps === null || !Number.isFinite(measuredUploadBps) || measuredUploadBps <= 0) {
-    return 'STANDARD';
+    return 'DATA_SAVER';
   }
   for (const id of PROFILE_ORDER) {
     if (measuredUploadBps >= requiredUploadBps(QUALITY_PROFILES[id])) return id;
