@@ -6,9 +6,7 @@ import {
   TextInput,
   ScrollView,
   Image,
-  Platform,
 } from 'react-native';
-import DateTimePicker from '@react-native-community/datetimepicker';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 
@@ -39,6 +37,7 @@ import { teamManagementApi } from '@/lib/supabase/teamManagementApi';
 import { fixturesApi, type GeneratedFixtureSetup } from '@/lib/supabase/fixturesApi';
 import { googleStaticMapUrl } from '@/lib/maps/googlePlaces';
 import { CricketToss } from '@/components/wricket/setup/CricketToss';
+import { MatchDateTimePicker } from '@/components/wricket/setup/MatchDateTimePicker';
 import { initialToss, tossReducer } from '@/lib/wricket/presentation/tossState';
 import { syncTournamentData } from '@/lib/wricket/sync/tournamentSync';
 import { newUuid } from '@/lib/wricket/db/ids';
@@ -50,7 +49,7 @@ import {
 } from '@/lib/wricket/setup/matchSetupDraft';
 
 type Step = 'teams' | 'players' | 'toss' | 'review';
-type TournamentMatchType = 'RANDOM' | 'GROUP' | 'KNOCKOUT';
+type TournamentMatchType = 'AUTO' | 'GROUP' | 'KNOCKOUT';
 
 const FORMATS: MatchFormat[] = ['BOX', 'TURF', 'TURF_TEST', 'T20', 'T10', 'ODI'];
 
@@ -123,7 +122,7 @@ export default function NewMatchScreen() {
   const [isTournamentMatch, setIsTournamentMatch] = useState(Boolean(tournamentId));
   const [selectedTournament, setSelectedTournament] = useState<Awaited<ReturnType<typeof getTournament>>>(null);
   const [fixtureSetup, setFixtureSetup] = useState<GeneratedFixtureSetup>();
-  const [tournamentMatchType, setTournamentMatchType] = useState<TournamentMatchType>('RANDOM');
+  const [tournamentMatchType, setTournamentMatchType] = useState<TournamentMatchType>('AUTO');
   const [linkedGroupId, setLinkedGroupId] = useState('');
   const [linkedRound, setLinkedRound] = useState('1');
   const [knockoutRoundName, setKnockoutRoundName] = useState('QF');
@@ -349,7 +348,7 @@ export default function NewMatchScreen() {
         throw new Error('Tournament is not available online');
       }
       let cloudMatchId = canonicalMatchId ?? createdCloudMatchId;
-      if (!cloudMatchId && tournamentMatchType !== 'RANDOM') {
+      if (!cloudMatchId && tournamentMatchType !== 'AUTO') {
         const round = Number(linkedRound);
         if (!Number.isInteger(round) || round < 1) {
           throw new Error('Enter a valid round number for the linked fixture');
@@ -370,6 +369,17 @@ export default function NewMatchScreen() {
           roundName: tournamentMatchType === 'KNOCKOUT' ? knockoutRoundName : undefined,
         });
         cloudMatchId = fixture.canonicalMatchId;
+      }
+      if (!cloudMatchId && tournament?.cloudId && tournamentMatchType === 'AUTO') {
+        // Link to the pairing's fixture (or add one) so the match counts in
+        // fixtures, standings and the bracket. Safe to retry: a second call
+        // finds the fixture created by the first.
+        cloudMatchId = await fixturesApi.prepareTournamentMatch({
+          tournamentId: tournament.cloudId,
+          teamAId: teamA.cloudId,
+          teamBId: teamB.cloudId,
+          teamName: id => allTeams.find(team => team.cloudId === id)?.name ?? 'This team',
+        });
       }
       if (!cloudMatchId) {
         cloudMatchId = await matchSetupApi.createMatch({
@@ -686,14 +696,16 @@ function TournamentMatchTypePicker({
   };
   return (
     <Card>
-      <Text variant="h3">Match type</Text>
+      <Text variant="h3">Counts in the tournament</Text>
       <Text variant="caption" tone="muted" style={{ marginTop: spacing.xs }}>
-        Link this match to a manual group or knockout stage, or keep it as an independent tournament match.
+        {type === 'AUTO'
+          ? 'Every tournament match counts in fixtures, standings and the winning bracket. We use the scheduled fixture for these teams, or add one to their group.'
+          : type === 'GROUP' ? 'Add this match to the group you choose.' : 'Add this match to the knockout round you choose.'}
       </Text>
       <View style={[styles.matchTypeChoices, { marginTop: spacing.md }]}>
         {([
-          ['RANDOM', 'Independent'],
-          ['GROUP', 'Group fixture'],
+          ['AUTO', 'Automatic'],
+          ['GROUP', 'Choose group'],
           ['KNOCKOUT', 'Knockout fixture'],
         ] as const).map(([value, label]) => {
           const disabled = (value === 'GROUP' && !groupAvailable) || (value === 'KNOCKOUT' && !knockoutAvailable);
@@ -711,7 +723,7 @@ function TournamentMatchTypePicker({
       </View>
       {!groupAvailable && !knockoutAvailable && (
         <Text variant="caption" tone="dim" style={{ marginTop: spacing.sm }}>
-          Add manual stages in Tournament fixtures to link a match to the schedule.
+          Add groups or a knockout stage in Schedule to choose them here.
         </Text>
       )}
       {type === 'GROUP' && (
@@ -754,7 +766,7 @@ function TournamentMatchTypePicker({
           </View>
         </View>
       )}
-      {type !== 'RANDOM' && (
+      {type !== 'AUTO' && (
         <View style={{ marginTop: spacing.md }}>
           <Text variant="caption" tone="muted">ROUND ORDER</Text>
           <TextInput
@@ -876,53 +888,6 @@ function TeamsStep({
         <Text variant="caption" tone="muted">
           You need at least two teams you play for or have played against.
         </Text>
-      )}
-    </View>
-  );
-}
-
-function MatchDateTimePicker({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  const date = Number.isFinite(Date.parse(value)) ? new Date(value) : new Date();
-  const [mode, setMode] = useState<'date' | 'time'>();
-  const update = (next?: Date) => {
-    if (Platform.OS !== 'ios') setMode(undefined);
-    if (next) onChange(next.toISOString());
-  };
-  if (Platform.OS === 'web') {
-    const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
-      .toISOString().slice(0, 16);
-    return (
-      <TextInput
-        value={local}
-        onChangeText={text => {
-          const next = new Date(text);
-          if (Number.isFinite(next.getTime())) onChange(next.toISOString());
-        }}
-        style={styles.input}
-        // React Native Web forwards this to the HTML input.
-        {...({ type: 'datetime-local' } as object)}
-      />
-    );
-  }
-  return (
-    <View>
-      <View style={styles.dateTimeRow}>
-        <Pressable style={styles.dateTimeButton} onPress={() => setMode('date')}>
-          <MaterialCommunityIcons name="calendar" size={20} color={colors.accent} />
-          <Text variant="bodyStrong">{date.toLocaleDateString()}</Text>
-        </Pressable>
-        <Pressable style={styles.dateTimeButton} onPress={() => setMode('time')}>
-          <MaterialCommunityIcons name="clock-outline" size={20} color={colors.accent} />
-          <Text variant="bodyStrong">{date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</Text>
-        </Pressable>
-      </View>
-      {mode && (
-        <DateTimePicker
-          value={date}
-          mode={mode}
-          display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-          onChange={(_, next) => update(next)}
-        />
       )}
     </View>
   );
@@ -1200,18 +1165,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.md,
     color: colors.text,
     fontSize: 15,
-  },
-  dateTimeRow: { flexDirection: 'row', gap: spacing.sm },
-  dateTimeButton: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    backgroundColor: colors.surfaceElevated,
-    borderColor: colors.border,
-    borderWidth: 1,
-    borderRadius: radius.md,
-    padding: spacing.md,
   },
   venueRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
   venueMap: { width: '100%', height: 120, borderRadius: radius.md, marginTop: spacing.md },

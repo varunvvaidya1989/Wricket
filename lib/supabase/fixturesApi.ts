@@ -22,7 +22,8 @@ import type {
 } from '@/lib/wricket/fixtures';
 import { fixtureWinner, fixtureLoser } from '@/lib/wricket/fixtures/result';
 import { seedQualifiers, type KnockoutPreset } from '@/lib/wricket/fixtures/qualifier-seeding';
-import { manualFixtureError } from '@/lib/wricket/fixtures/manual-fixture';
+import { manualFixtureError, manualGroupError } from '@/lib/wricket/fixtures/manual-fixture';
+import { planTournamentMatch } from '@/lib/wricket/fixtures/tournament-match-link';
 
 const REALTIME_COUNTER_KEY = '__wricketFixturesRealtimeCounter';
 const globalWithRealtimeCounter = globalThis as typeof globalThis & {
@@ -411,7 +412,7 @@ export const fixturesApi = {
     return data;
   },
 
-  async addManualFixture(input: ManualFixtureInput): Promise<FixtureMatch> {
+  async addManualFixture(input: ManualFixtureInput, options: { allowGeneratedGroupStage?: boolean } = {}): Promise<FixtureMatch> {
     if (!input.teamAId || !input.teamBId || input.teamAId === input.teamBId) {
       throw new Error('Select two different teams');
     }
@@ -424,7 +425,8 @@ export const fixturesApi = {
       .eq('id', input.stageId)
       .single();
     if (stageError) throw stageError;
-    if (!stage.config?.manual) throw new Error('Fixtures can only be added through the manual schedule builder');
+    const generatedGroupAllowed = options.allowGeneratedGroupStage && stage.type === 'GROUP';
+    if (!stage.config?.manual && !generatedGroupAllowed) throw new Error('Fixtures can only be added through the manual schedule builder');
     if (stage.type === 'GROUP') {
       if (!input.groupId) throw new Error('Choose a group for this fixture');
       const { data: group, error: groupError } = await client.from('fixture_groups')
@@ -485,6 +487,64 @@ export const fixturesApi = {
     const mapped = mapFixtureMatch(created, canonical.get(created.id));
     if (!mapped.canonicalMatchId) throw new Error('Fixture was created but its match setup is not available');
     return mapped;
+  },
+
+  /** Returns the group stage, adding a manual one when the tournament has no schedule yet. */
+  async ensureManualGroupStage(tournamentId: string) {
+    const setup = await this.getFixtureSetup(tournamentId);
+    return setup.stages.find(stage => stage.type === 'GROUP') ?? this.addManualStage(tournamentId, 'GROUP');
+  },
+
+  async updateManualGroup(input: { groupId: string; name: string; teamIds: string[] }) {
+    const client = getSupabaseClient();
+    const { data: group, error: groupError } = await client.from('fixture_groups')
+      .select('id, stage_id').eq('id', input.groupId).single();
+    if (groupError) throw groupError;
+    const { data: stage, error: stageError } = await client.from('fixture_stages')
+      .select('id, tournament_id, type, config').eq('id', group.stage_id).single();
+    if (stageError) throw stageError;
+    if (stage.type !== 'GROUP' || !stage.config?.manual) throw new Error('Only groups in a manual schedule can be edited');
+    const setup = await this.getFixtureSetup(stage.tournament_id);
+    const teamIds = [...new Set(input.teamIds)];
+    const problem = manualGroupError({ id: input.groupId, stageId: stage.id, name: input.name, teamIds }, setup.groups, setup.matches);
+    if (problem) throw new Error(problem);
+    const { error } = await client.from('fixture_groups')
+      .update({ name: input.name.trim(), team_ids: teamIds }).eq('id', input.groupId);
+    if (error) throw error;
+  },
+
+  async deleteManualGroup(groupId: string) {
+    const client = getSupabaseClient();
+    const { count, error: countError } = await client.from('fixture_matches')
+      .select('id', { count: 'exact', head: true }).eq('group_id', groupId);
+    if (countError) throw countError;
+    if (count) throw new Error('Delete the fixtures in this group before deleting the group');
+    const { error } = await client.from('fixture_groups').delete().eq('id', groupId);
+    if (error) throw error;
+  },
+
+  /**
+   * Finds or creates the fixture a tournament match belongs to, so it counts
+   * in fixtures, standings and the winning bracket. Returns the canonical
+   * match to start, or undefined when the tournament has no schedule yet (the
+   * tournament points table then counts it directly).
+   */
+  async prepareTournamentMatch(input: {
+    tournamentId: string; teamAId: string; teamBId: string; teamName?: (id: string) => string;
+  }): Promise<string | undefined> {
+    const setup = await this.getFixtureSetup(input.tournamentId);
+    const plan = planTournamentMatch(setup, input.teamAId, input.teamBId, input.teamName);
+    if (plan.kind === 'BLOCKED') throw new Error(plan.reason);
+    if (plan.kind === 'STANDALONE') return undefined;
+    if (plan.kind === 'EXISTING_FIXTURE') return plan.canonicalMatchId;
+    if (plan.addTeamIds.length) {
+      const group = setup.groups.find(item => item.id === plan.groupId)!;
+      await this.updateManualGroup({ groupId: group.id, name: group.name, teamIds: [...group.team_ids, ...plan.addTeamIds] });
+    }
+    const fixture = await this.addManualFixture({
+      stageId: plan.stageId, groupId: plan.groupId, teamAId: input.teamAId, teamBId: input.teamBId, round: plan.round,
+    }, { allowGeneratedGroupStage: true });
+    return fixture.canonicalMatchId;
   },
 
   async editManualFixture(fixtureId: string, input: ManualFixtureInput): Promise<void> {

@@ -15,7 +15,7 @@ import { QualifierSeeding } from '@/components/wricket/fixtures/QualifierSeeding
 import { BracketProgression } from '@/components/wricket/fixtures/BracketProgression';
 import { FixturePlanEditor } from '@/components/wricket/fixtures/FixturePlanEditor';
 import { fixtureFormatChoices, fixturePlan } from '@/lib/wricket/presentation/fixturePlan';
-import { ManualScheduleBuilder } from '@/components/wricket/fixtures/ManualScheduleBuilder';
+import { ManualScheduleBuilder, type FixtureSchedule, type GroupInput } from '@/components/wricket/fixtures/ManualScheduleBuilder';
 import { useTournamentAccess } from '@/hooks/useTournamentAccess';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { getTournament, getTournamentByCloudId, listTeams } from '@/lib/wricket/db/repo';
@@ -58,7 +58,8 @@ export default function TournamentFixturesSetupScreen() {
   const progressing = useRef(false);
   const [generationError, setGenerationError] = useState<string>();
   const [teamGroups, setTeamGroups] = useState<Record<string, number>>({});
-  const [builderMode, setBuilderMode] = useState<'AUTOMATIC' | 'MANUAL'>('AUTOMATIC');
+  const builderY = useRef(0);
+  const [builderMode, setBuilderMode] = useState<'AUTOMATIC' | 'MANUAL'>('MANUAL');
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -148,11 +149,11 @@ export default function TournamentFixturesSetupScreen() {
     }
   };
 
-  const addManualGroup = async (input: { stageId: string; name: string; teamIds: string[] }) => {
+  const runScheduleChange = async (change: () => Promise<void>) => {
     setSaving(true);
     setGenerationError(undefined);
     try {
-      await fixturesApi.addManualGroup(input);
+      await change();
       if (tournament?.cloudId) setSetup(await fixturesApi.getFixtureSetup(tournament.cloudId));
       return true;
     } catch (cause) {
@@ -164,32 +165,41 @@ export default function TournamentFixturesSetupScreen() {
     }
   };
 
-  const addManualFixture = async (input: ManualFixtureInput) => {
-    setSaving(true);
-    setGenerationError(undefined);
-    try {
-      await fixturesApi.addManualFixture(input);
-      if (tournament?.cloudId) setSetup(await fixturesApi.getFixtureSetup(tournament.cloudId));
-      return true;
-    } catch (cause) {
-      setGenerationError(cause instanceof Error ? cause.message : 'Please try again.');
-      showError(cause);
-      return false;
-    } finally {
-      setSaving(false);
+  const saveManualGroup = (input: GroupInput) => runScheduleChange(async () => {
+    if (input.groupId) {
+      await fixturesApi.updateManualGroup({ groupId: input.groupId, name: input.name, teamIds: input.teamIds });
+      return;
     }
+    const ready = await ensureManualCloudData();
+    const stage = await fixturesApi.ensureManualGroupStage(ready.tournament.cloudId!);
+    await fixturesApi.addManualGroup({ stageId: stage.id, name: input.name, teamIds: input.teamIds });
+  });
+
+  const deleteManualGroup = async (groupId: string) => {
+    confirmFixtureAction('Delete group?', 'The group is removed from the schedule. Its teams stay in the tournament.', 'Delete group',
+      () => void runScheduleChange(() => fixturesApi.deleteManualGroup(groupId)));
   };
 
-  const editManualFixture = async (fixtureId: string, input: ManualFixtureInput) => {
-    setSaving(true); setGenerationError(undefined);
-    try {
-      await fixturesApi.editManualFixture(fixtureId, input);
-      if (tournament?.cloudId) setSetup(await fixturesApi.getFixtureSetup(tournament.cloudId));
-      return true;
-    } catch (cause) {
-      setGenerationError(cause instanceof Error ? cause.message : 'Please try again.');
-      return false;
-    } finally { setSaving(false); }
+  const scheduleFixture = (fixture: { id: string; canonicalMatchId?: string }, input: ManualFixtureInput, schedule: FixtureSchedule) =>
+    fixture.canonicalMatchId ? fixturesApi.updateMatchById({
+      fixtureMatchId: fixture.id, canonicalMatchId: fixture.canonicalMatchId,
+      teamAId: input.teamAId, teamBId: input.teamBId, scheduledAt: schedule.scheduledAt, venue: schedule.venue,
+    }) : Promise.resolve();
+
+  const addManualFixture = (input: ManualFixtureInput, schedule: FixtureSchedule) => runScheduleChange(async () => {
+    const fixture = await fixturesApi.addManualFixture(input);
+    if (schedule.scheduledAt || schedule.venue) await scheduleFixture(fixture, input, schedule);
+  });
+
+  const editManualFixture = (fixture: GeneratedFixtureSetup['matches'][number], input: ManualFixtureInput, schedule: FixtureSchedule) =>
+    runScheduleChange(async () => {
+      await fixturesApi.editManualFixture(fixture.id, input);
+      await scheduleFixture(fixture, input, schedule);
+    });
+
+  const deleteManualFixture = (fixture: GeneratedFixtureSetup['matches'][number]) => {
+    confirmFixtureAction('Delete fixture?', 'This unstarted fixture is removed from the schedule.', 'Delete fixture',
+      () => void runScheduleChange(() => fixturesApi.deleteMatch(fixture.id)));
   };
 
   function applyRecommendation(recommendation: Omit<FormatRecommendation, 'alternatives'>) {
@@ -355,6 +365,13 @@ export default function TournamentFixturesSetupScreen() {
   };
 
   const choices = formatChoices.length ? formatChoices : [selected];
+  const builderProps = {
+    onRevealForm: (y: number) => scroll.current?.scrollTo({ y: builderY.current + y - 12, animated: true }),
+    teams, saving, defaultVenue: tournament.location, canStart: Boolean(access),
+    onAddStage: addManualStage, onSaveGroup: saveManualGroup, onDeleteGroup: deleteManualGroup,
+    onAddFixture: addManualFixture, onEditFixture: editManualFixture, onDeleteFixture: deleteManualFixture,
+    onStartFixture: (match: GeneratedFixtureSetup['matches'][number]) => openFixtureMatch(match, false),
+  };
   return (
     <Screen padded={false}>
       <Stack.Screen options={{ headerShown: false }} />
@@ -364,22 +381,19 @@ export default function TournamentFixturesSetupScreen() {
           <Text variant="overline" tone="muted">{tournament.name}</Text>
           <Text variant="h1" style={{ marginTop: spacing.xs }}>{focus === 'knockout' ? 'Winning bracket.' : 'A plan for every game.'}</Text>
           <Text variant="body" tone="muted" style={{ marginTop: spacing.sm }}>
-            {focus === 'knockout' ? 'Review qualification and progression. Group results must meet the existing competition rules.' : 'Choose automatic pairings or build stages and fixtures manually.'}
+            {focus === 'knockout' ? 'Review qualification and progression. Group results must meet the existing competition rules.' : 'Build the schedule yourself, or try automatic pairings (beta).'}
           </Text>
         </View> : null}
 
         {generated ? (
           <>
             {manualSchedule && focus !== 'knockout' && (
-              <ManualScheduleBuilder
-                setup={setup!}
-                teams={teams}
-                saving={saving}
-                onAddStage={addManualStage}
-                onAddGroup={addManualGroup}
-                onAddFixture={addManualFixture}
-                onEditFixture={editManualFixture}
-              />
+              <View onLayout={event => { builderY.current = event.nativeEvent.layout.y; }}>
+                <ManualScheduleBuilder
+                  setup={setup!}
+                  {...builderProps}
+                />
+              </View>
             )}
             <GeneratedSummary
               focusKnockout={focus === 'knockout'}
@@ -407,20 +421,6 @@ export default function TournamentFixturesSetupScreen() {
               <Text variant="caption" tone="muted" style={{ marginBottom: 8 }}>Scheduling method</Text>
               <View style={styles.choiceGrid}>
                 <Pressable
-                  accessibilityRole="radio" accessibilityLabel="Automatic" accessibilityState={{ checked: builderMode === 'AUTOMATIC', disabled: saving }} disabled={saving}
-                  onPress={() => setBuilderMode('AUTOMATIC')}
-                  style={[styles.choice, builderMode === 'AUTOMATIC' && styles.choiceActive]}
-                >
-                  <DesignIcon
-                    name="star"
-                    size={18}
-                    color={builderMode === 'AUTOMATIC' ? colors.accentInk : colors.text}
-                  />
-                  <Text variant="bodyStrong" style={builderMode === 'AUTOMATIC' ? styles.activeText : undefined}>
-                    Automatic
-                  </Text>
-                </Pressable>
-                <Pressable
                   accessibilityRole="radio" accessibilityLabel="Manual" accessibilityState={{ checked: builderMode === 'MANUAL', disabled: saving }} disabled={saving}
                   onPress={() => setBuilderMode('MANUAL')}
                   style={[styles.choice, builderMode === 'MANUAL' && styles.choiceActive]}
@@ -434,11 +434,31 @@ export default function TournamentFixturesSetupScreen() {
                     Manual
                   </Text>
                 </Pressable>
+                <Pressable
+                  accessibilityRole="radio" accessibilityLabel="Automatic, beta" accessibilityState={{ checked: builderMode === 'AUTOMATIC', disabled: saving }} disabled={saving}
+                  onPress={() => setBuilderMode('AUTOMATIC')}
+                  style={[styles.choice, builderMode === 'AUTOMATIC' && styles.choiceActive]}
+                >
+                  <DesignIcon
+                    name="star"
+                    size={18}
+                    color={builderMode === 'AUTOMATIC' ? colors.accentInk : colors.text}
+                  />
+                  <Text variant="bodyStrong" style={builderMode === 'AUTOMATIC' ? styles.activeText : undefined}>
+                    Automatic · Beta
+                  </Text>
+                </Pressable>
               </View>
+              <Text variant="caption" tone="muted" style={{ marginTop: spacing.sm }}>
+                {builderMode === 'MANUAL'
+                  ? 'Recommended. You choose every group, fixture, date and venue.'
+                  : 'Automatic fixtures are in beta. Review every pairing before matches start, or switch to Manual for full control.'}
+              </Text>
             </View>
 
             {builderMode === 'AUTOMATIC' ? (
               <>
+                <StateNotice title="Automatic fixtures are in beta" detail="Pairings are generated for you and may need checking. You can undo them before any match starts." />
                 <FixturePlanEditor teams={teams} format={selected.formatType} algorithm={algorithm}
                   groups={groupCount} advance={advance} assignments={teamGroups} saving={saving} error={generationError}
                   onFormat={value => { const choice = choices.find(item => item.formatType === value); if (choice) applyRecommendation(choice); }}
@@ -447,15 +467,12 @@ export default function TournamentFixturesSetupScreen() {
               </>
             ) : (
               <>
-                <ManualScheduleBuilder
-                  setup={setup ?? { stages: [], groups: [], matches: [], bracket: null }}
-                  teams={teams}
-                  saving={saving}
-                  onAddStage={addManualStage}
-                  onAddGroup={addManualGroup}
-                  onAddFixture={addManualFixture}
-                  onEditFixture={editManualFixture}
-                />
+                <View onLayout={event => { builderY.current = event.nativeEvent.layout.y; }}>
+                  <ManualScheduleBuilder
+                    setup={setup ?? { stages: [], groups: [], matches: [], bracket: null }}
+                    {...builderProps}
+                  />
+                </View>
                 {generationError && (
                   <Text variant="caption" style={{ color: colors.danger, textAlign: 'center' }}>
                     {generationError}
@@ -503,20 +520,21 @@ function GeneratedSummary({
   const canResetAll = groupMatches.every(match => match.status === 'SCHEDULED');
   const knockoutUnstarted = knockoutMatches.every(match => match.status === 'SCHEDULED');
   const allMatchesUnstarted = setup.matches.every(match => match.status === 'SCHEDULED');
-  const listedFixtures = focusKnockout ? setup.bracket ? [] : knockoutMatches : setup.matches.filter(match => !setup.bracket || match.stageId !== knockoutStage?.id);
+  const listedFixtures = focusKnockout ? setup.bracket ? [] : knockoutMatches : manual ? [] : setup.matches.filter(match => !setup.bracket || match.stageId !== knockoutStage?.id);
   const pageSize = fixturePageSize;
   const pageCount = Math.max(1, Math.ceil(listedFixtures.length / pageSize));
   const currentPage = Math.min(fixturePage, pageCount - 1);
   const pageFixtures = listedFixtures.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
   return (
     <>
-      {!focusKnockout && <Card>
-        <Text variant="h2">{manual ? 'Manual schedule' : 'Fixtures ready'}</Text>
+      {!focusKnockout && !manual && <Card>
+        <Text variant="h2">Fixtures ready</Text>
+        <Text variant="caption" tone="muted" style={{ marginTop: spacing.xs }}>Generated automatically (beta). Check each pairing before matches start.</Text>
         <Text variant="body" tone="muted" style={{ marginTop: spacing.sm }}>
-          {setup.stages.length} stage(s) · {setup.groups.length} group(s) · {setup.matches.length} {manual ? 'fixture(s)' : 'opening fixture(s)'}
+          {setup.stages.length} stage(s) · {setup.groups.length} group(s) · {setup.matches.length} opening fixture(s)
         </Text>
       </Card>}
-      {!focusKnockout && setup.groups.map(group => (
+      {!focusKnockout && !manual && setup.groups.map(group => (
         <Card key={group.id}>
           <Text variant="h3">{group.name}</Text>
           <Text variant="body" tone="muted" style={{ marginTop: spacing.sm }}>
@@ -542,7 +560,7 @@ function GeneratedSummary({
         </View>
       ))}
       {setup.bracket ? <BracketProgression bracket={setup.bracket} names={names} manual={Boolean(knockoutStage?.config?.manual)} canManage={canManage} onSchedule={onScheduleFixture} onStart={onStartFixture} /> : null}
-      {groupStage && !hasGeneratedKnockout ? (
+      {groupStage && !hasGeneratedKnockout && !(manual && (knockoutStage || !groupsComplete)) ? (
         groupsComplete
           ? <QualifierSeeding setup={setup} teams={teams} saving={undoing} onGenerate={onGenerateKnockout} />
           : <Card><Text variant="h3">Knockouts unlock after the groups</Text><Text variant="body" tone="muted" style={{ marginTop: spacing.sm }}>Complete every group match, then the owner can select and confirm the knockout format.</Text></Card>

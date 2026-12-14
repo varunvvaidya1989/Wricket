@@ -345,6 +345,13 @@ export function TournamentDetailContent({ id, linkedTab, guest, onGuestRefresh }
       <ChampionCelebration team={championTeam} visible={showChampionCelebration} onClose={() => setShowChampionCelebration(false)} />
       <ScrollView testID="tournament-detail-scroll" style={styles.pageScroll} contentContainerStyle={[styles.overviewContent, { paddingHorizontal: 18, paddingTop: 19, gap: 14 }]} showsVerticalScrollIndicator={false}>
         {tab === 'fixtures' && canManage ? <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}><Text variant="overline" tone="muted">{new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</Text><Button title="Manage" size="sm" variant="ghost" onPress={() => selectTab('settings')} /></View> : null}
+        {tab === 'fixtures' && canManage && !isGuest ? <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+          <Button title="Start a match" style={{ flex: 1 }} disabled={teams.length < 2}
+            accessibilityLabel={teams.length < 2 ? 'Start a match. Add at least two teams first.' : 'Start a match'}
+            onPress={() => router.push({ pathname: '/wricket/match/new', params: { tournamentId: tournament.id } })} />
+          <Button title="Schedule" variant="secondary" style={{ flex: 1 }} disabled={teams.length < 2}
+            onPress={() => router.push({ pathname: '/wricket/tournament/[id]/fixtures', params: { id: tournament.id } })} />
+        </View> : null}
         {tab === 'settings' && loadingAccess ? <SportStageLoader variant="section" message="Checking organiser access" /> : tab === 'settings' && accessError ? <StateNotice error title="Access check failed" detail={accessError} action={{ label: 'Try again', onPress: retryAccess }} /> : tab === 'about' ? overviewNode : tab === 'settings' && !canManage
           ? <StateNotice title="Organiser access required" detail="Ask the tournament owner to grant organiser access." action={{ label: 'View matches', onPress: () => selectTab('fixtures') }} />
           : tabContentNode}
@@ -489,7 +496,7 @@ function FixturesView({
         <Text variant="body" tone="muted" style={{ marginBottom: spacing.lg, textAlign: 'center' }}>
           No matches yet. {canManage ? teams.length < 2 ? 'Add teams first, then schedule a match.' : 'Schedule a match between two teams.' : ''}
         </Text>
-        {canManage ? <Text variant="caption" tone="dim">Use Tournament Settings to generate fixtures or start a match.</Text> : null}
+        {canManage ? <Text variant="caption" tone="dim" style={{ textAlign: 'center' }}>Use Start a match to play now, or Schedule to plan groups and fixtures. Every tournament match counts in the standings.</Text> : null}
       </View>
     );
   }

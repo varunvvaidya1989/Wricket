@@ -17,3 +17,26 @@ export function manualFixtureError(input: ManualPairing, eligibleTeamIds: readon
     ((match.round === input.round && match.roundId !== input.roundName) || (match.roundId === input.roundName && match.round !== input.round)))) return 'Use one round order for each knockout round name.';
   return undefined;
 }
+
+export interface GroupDraft { id?: string; stageId: string; name: string; teamIds: readonly string[] }
+
+/** Validates adding or editing a group in a manual group stage. */
+export function manualGroupError(
+  draft: GroupDraft,
+  groups: readonly { id: string; stage_id: string; name: string; team_ids: readonly string[] }[],
+  matches: readonly FixtureMatch[],
+): string | undefined {
+  const name = draft.name.trim();
+  if (!name) return 'Enter a group name.';
+  if (new Set(draft.teamIds).size < 2) return 'Select at least two teams for the group.';
+  const others = groups.filter(group => group.stage_id === draft.stageId && group.id !== draft.id);
+  if (others.some(group => group.name.trim().toLowerCase() === name.toLowerCase())) return 'Another group already uses this name.';
+  if (others.some(group => group.team_ids.some(id => draft.teamIds.includes(id)))) return 'A team can only belong to one group in this stage.';
+  if (draft.id) {
+    const removed = groups.find(group => group.id === draft.id)?.team_ids.filter(id => !draft.teamIds.includes(id)) ?? [];
+    if (matches.some(match => match.groupId === draft.id && removed.some(id => id === match.teamA || id === match.teamB))) {
+      return 'A team with fixtures in this group cannot be removed. Delete its unstarted fixtures first.';
+    }
+  }
+  return undefined;
+}
