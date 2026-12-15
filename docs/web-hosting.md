@@ -6,6 +6,12 @@ Hosting subdomain is `sportstageapp`; omit `--dev-domain` when deploying.
 
 ## Latest verified deployment
 
+15 December 2026. Production deployment **enzv14ojeh** at **https://sportstageapp.expo.app** turns **live video off** and keeps broadcast scores on (`EXPO_PUBLIC_LIVE_BROADCAST=true`, `EXPO_PUBLIC_ENABLE_LIVE_VIDEO` unset), from source `0f743e7`. Hosted entry bundle matches the export, SHA-256 `04847ca8b98f96e647c238ee54fcba36b4b2296dada76182d8e5adae5f8723b0`. Full gate: **1,376 tests / 200 files**. Rollback: **wf9ig05txb**.
+
+Live video is tested separately at **https://sportstageapp--live-video-test.expo.app** (deployment **fih8d0c2wm**, live video and broadcast scores on). Never deploy that export with `--prod`.
+
+## Previous streaming stage 1 deployment
+
 14 December 2026. Streaming stage 1 is live in web deployment **wf9ig05txb** at **https://sportstageapp.expo.app**, with live video and broadcast scores enabled. The production entry bundle matches the preview export. Supabase migration **20261215090000** and all seven streaming Edge Functions are active. Cloudflare signing secrets are installed, the recording webhook points to this project, and the stream sweep is scheduled. Hosted checks confirmed the guest score topics and rejection of unauthenticated streaming requests.
 
 The Android internal build was started with the `streaming` profile as [build 7a6a154f](https://expo.dev/accounts/vcreativestudio/projects/sportstage/builds/7a6a154f-b85b-491f-a350-11ff218497b5). The platform moderator assignment and physical device pilot are tracked in the [streaming release checklist](streaming/release-checklist.md).
