@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import { ProviderError } from '../_shared/streaming/cloudflare.mjs';
-import { BILLING_OWNER, INPUT, NOW, STREAM, STREAM_KEY, deps, fakeAuth, fakeStore, post, read, streamRow, usageRow } from '../_shared/streaming/testing';
+import {
+  BILLING_OWNER, INPUT, NOW, SPORT_BILLING_OWNER, SPORT_MATCH, STREAM, STREAM_KEY, deps, fakeAuth, fakeStore, post, read, sportStreamRow, streamRow, usageRow,
+} from '../_shared/streaming/testing';
 import { createStreamCredentialsHandler } from './handler.mjs';
 
 const request = (body: unknown = { streamId: STREAM }, token: string | null = 'user-jwt') => post(body, { token });
@@ -87,5 +89,21 @@ describe('stream-credentials', () => {
     const d = deps({ store: fakeStore([streamRow({ billing_owner_id: null })]) });
     expect((await createStreamCredentialsHandler(d)(request())).status).toBe(200);
     expect(d.store.getUsage).not.toHaveBeenCalled();
+  });
+});
+
+describe('stream-credentials for racquet sports', () => {
+  it('authorises with the sport match and checks the sport billing owner', async () => {
+    const d = deps({ store: fakeStore([sportStreamRow({ status: 'LIVE' })]) });
+    const result = await read(await createStreamCredentialsHandler(d)(request()));
+    expect(result).toMatchObject({ status: 200, body: { streamKey: STREAM_KEY } });
+    expect(d.auth.canStream).toHaveBeenCalledWith('user-jwt', SPORT_MATCH, 'BADMINTON');
+    expect(d.store.getUsage).toHaveBeenCalledWith(SPORT_BILLING_OWNER);
+  });
+
+  it('forbids users who cannot stream the sport match', async () => {
+    const d = deps({ store: fakeStore([sportStreamRow({ status: 'LIVE' })]), auth: fakeAuth({ allowed: false }) });
+    expect(await read(await createStreamCredentialsHandler(d)(request()))).toMatchObject({ status: 403, body: { code: 'FORBIDDEN' } });
+    expect(d.cloudflare.getIngest).not.toHaveBeenCalled();
   });
 });

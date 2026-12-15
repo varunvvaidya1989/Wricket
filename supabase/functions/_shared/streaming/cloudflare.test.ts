@@ -1,15 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
-  STREAM_FUNCTIONS, STREAM_LIMITS as CONTRACT_LIMITS, requiresSignedPlayback as contractRequiresSigned, type StreamVisibility,
+  STREAMING_SPORTS as CONTRACT_STREAMING_SPORTS, STREAM_FUNCTIONS, STREAM_LIMITS as CONTRACT_LIMITS, requiresSignedPlayback as contractRequiresSigned,
+  streamSportFromSportId, type StreamVisibility,
 } from '../../../../lib/streaming/contract';
 import { ProviderError, createCloudflareStream, readCloudflareConfig } from './cloudflare.mjs';
 import {
-  STREAM_END_REASONS, STREAM_LIMITS, STREAM_ROW_COLUMNS, STREAM_VISIBILITIES, SWEEP_BATCH_SIZE, SWEEP_CONCURRENCY, SWEEP_CREATED_SECONDS,
-  SWEEP_RECONNECTING_SECONDS, requiresSignedPlayback,
+  STREAMING_SPORTS, STREAM_END_REASONS, STREAM_LIMITS, STREAM_ROW_COLUMNS, STREAM_SPORTS, STREAM_VISIBILITIES, SWEEP_BATCH_SIZE, SWEEP_CONCURRENCY,
+  SWEEP_CREATED_SECONDS, SWEEP_RECONNECTING_SECONDS, matchColumnFor, requiresSignedPlayback,
 } from './constants.mjs';
 import { budgetExceeded, inputIds, isPastGrace, toMatchStream, toUsage } from './http.mjs';
-import { streamRow } from './testing';
+import { SPORT_MATCH, sportStreamRow, streamRow } from './testing';
 
 const INPUT = 'f0e1d2c3b4a5968778695a4b3c2d1e0f';
 const ids = { streamId: 's-1', matchId: 'm-1' };
@@ -112,5 +113,38 @@ describe('backend constants', () => {
     const response = budgetExceeded(usage);
     expect(response.status).toBe(429);
     expect(await response.json()).toEqual({ error: expect.any(String), code: 'MINUTES_BUDGET_EXCEEDED', usage });
+  });
+});
+
+describe('racquet sports', () => {
+  it('mirror the contract sports', () => {
+    expect(STREAMING_SPORTS).toEqual(CONTRACT_STREAMING_SPORTS);
+    for (const sport of STREAM_SPORTS) expect(streamSportFromSportId(sport.toLowerCase().replace(/_/g, '-'))).toBe(sport);
+    expect(STREAM_SPORTS).toHaveLength(6);
+    expect(matchColumnFor('CRICKET')).toBe('match_id');
+    expect(matchColumnFor('BADMINTON')).toBe('sport_scoring_match_id');
+    expect(STREAM_ROW_COLUMNS).toContain('sport_scoring_match_id');
+  });
+
+  it('map a sport row with the sport match as matchId', () => {
+    const mapped = toMatchStream(sportStreamRow());
+    expect(mapped).toMatchObject({ matchId: SPORT_MATCH, sport: 'BADMINTON' });
+    expect(JSON.stringify(mapped)).not.toContain('sport_scoring_match_id');
+    expect(inputIds(sportStreamRow({ visibility: 'PUBLIC' }))).toEqual({ streamId: sportStreamRow().id, matchId: SPORT_MATCH, sport: 'BADMINTON', requireSignedURLs: false });
+    // Cricket ids keep their exact shape.
+    expect(inputIds(streamRow({ visibility: 'PUBLIC' }))).toEqual({ streamId: streamRow().id, matchId: streamRow().match_id, requireSignedURLs: false });
+  });
+
+  it('name racquet live inputs by sport and keep the cricket name', async () => {
+    const { fetcher, stream } = client({ success: true, result: { uid: INPUT } });
+    await stream.createLiveInput({ streamId: 's-1', matchId: 'm-2', sport: 'BADMINTON' });
+    await stream.createLiveInput({ streamId: 's-1', matchId: 'm-1' });
+    await stream.disableLiveInput(INPUT, { streamId: 's-1', matchId: 'm-2', sport: 'BADMINTON' });
+    const metas = fetcher.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).meta);
+    expect(metas).toEqual([
+      { name: 'sportstage-badminton-match-m-2', sportstageStreamId: 's-1', sportstageMatchId: 'm-2', sportstageSport: 'BADMINTON' },
+      { name: 'sportstage-match-m-1', sportstageStreamId: 's-1', sportstageMatchId: 'm-1' },
+      { name: 'sportstage-badminton-match-m-2', sportstageStreamId: 's-1', sportstageMatchId: 'm-2', sportstageSport: 'BADMINTON' },
+    ]);
   });
 });

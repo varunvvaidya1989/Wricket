@@ -1,4 +1,4 @@
-import { QUALITY_PROFILES, type QualityProfile, type QualityProfileId } from './contract';
+import { QUALITY_PROFILES, qualityProfilesFor, type QualityProfile, type QualityProfileId, type StreamSport } from './contract';
 
 /**
  * Publisher quality selection (plan §4). Pure: no React Native, no timers.
@@ -8,10 +8,42 @@ import { QUALITY_PROFILES, type QualityProfile, type QualityProfileId } from './
  * - Never step up automatically mid-stream: a link that just struggled is
  *   the worst place to probe for more bandwidth. The streamer can choose a
  *   higher profile again before their next stream.
+ * - SMOOTH_60 (racquet sports) is opt-in only and Wi-Fi only: nothing here
+ *   ever selects it, and any automatic step-down from it goes to STANDARD.
  */
 
-/** Highest quality first. */
+/**
+ * Profiles automatic selection may choose, highest quality first. SMOOTH_60
+ * is deliberately absent: only the streamer can pick it.
+ */
 export const PROFILE_ORDER: readonly QualityProfileId[] = ['STANDARD', 'DATA_SAVER', 'EMERGENCY'];
+
+/** Step-down chain while live: SMOOTH_60 drops to STANDARD, then as before. */
+const STEP_DOWN_ORDER: readonly QualityProfileId[] = ['SMOOTH_60', ...PROFILE_ORDER];
+
+/** The phone's network as far as the app knows it. Unknown until the publisher reports a change. */
+export type NetworkKind = 'WIFI' | 'CELLULAR' | 'UNKNOWN';
+
+/**
+ * Profiles the streamer may choose for a sport, highest first. SMOOTH_60 is
+ * offered only for the sports that allow it and only while the phone is
+ * known (or confirmed by the streamer) to be on Wi-Fi.
+ */
+export function selectableProfiles(sport: StreamSport, network: NetworkKind, platform?: string): QualityProfileId[] {
+  // iOS: the publisher library forces 60 fps without checking the camera
+  // format (possible uncatchable crash). Off until an iPhone device test passes.
+  return qualityProfilesFor(sport).filter(id => id !== 'SMOOTH_60' || (network === 'WIFI' && platform !== 'ios'));
+}
+
+/**
+ * The profile to use for a sport and network: the requested one if the
+ * streamer may choose it, otherwise STANDARD. Guards against a stale
+ * SMOOTH_60 choice after the phone left Wi-Fi, or on a sport without 60 fps.
+ */
+export function allowedProfile(sport: StreamSport, network: NetworkKind, requested: QualityProfileId, platform?: string): QualityProfileId {
+  if (selectableProfiles(sport, network, platform).includes(requested)) return requested;
+  return 'STANDARD';
+}
 
 export const QUALITY_RULES = {
   /** Upload must exceed the profile's total bitrate by this factor to be chosen. */
@@ -49,9 +81,9 @@ export function selectInitialProfile(measuredUploadBps?: number | null): Quality
   return 'EMERGENCY';
 }
 
-/** The next lower profile, or undefined at the bottom. */
+/** The next lower profile, or undefined at the bottom. SMOOTH_60 → STANDARD. */
 export function lowerProfile(id: QualityProfileId): QualityProfileId | undefined {
-  return PROFILE_ORDER[PROFILE_ORDER.indexOf(id) + 1];
+  return STEP_DOWN_ORDER[STEP_DOWN_ORDER.indexOf(id) + 1];
 }
 
 export type HeatLevel = 'NORMAL' | 'WARM' | 'HOT';
@@ -116,9 +148,23 @@ export function observeConnected(state: QualityMonitorState): QualityMonitorStat
   return state.switching ? { ...state, switching: false } : state;
 }
 
-/** Step down before the OS throttles a hot phone (plan §4 "Heat"). */
+/**
+ * Step down before the OS throttles a hot phone (plan §4 "Heat"). 60 fps
+ * heats the phone fastest, so SMOOTH_60 already steps down when WARM.
+ */
 export function observeHeat(state: QualityMonitorState, level: HeatLevel, at: number): QualityDecision {
-  if (level !== 'HOT' || inCooldown(state, at)) return { state };
+  const tooHot = level === 'HOT' || (level === 'WARM' && state.profileId === 'SMOOTH_60');
+  if (!tooHot || inCooldown(state, at)) return { state };
+  return stepDown(state, at);
+}
+
+/**
+ * The publisher reported a network change. SMOOTH_60 is Wi-Fi only, so a
+ * move to mobile data steps it down to STANDARD at once (no cooldown: the
+ * upload has just lost its Wi-Fi headroom). Other profiles are unaffected.
+ */
+export function observeNetwork(state: QualityMonitorState, network: NetworkKind, at: number): QualityDecision {
+  if (network !== 'CELLULAR' || state.profileId !== 'SMOOTH_60') return { state };
   return stepDown(state, at);
 }
 

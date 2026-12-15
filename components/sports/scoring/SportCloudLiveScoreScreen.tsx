@@ -29,6 +29,7 @@ import { isScoringAccessError } from '@/lib/sports/scoring/accessError';
 import { sportRulesSummary } from '@/lib/sports/scoring';
 import { buildRacketScorePresentation } from '@/lib/sports/scoring/scorePresentation';
 import { colors } from '@/lib/wricket/presentation/design';
+import { isLiveVideoEnabled, isStreamingSport, streamSportFromSportId } from '@/lib/streaming/contract';
 import { RacketScoringBoard, RacketScoringPage, ScoringAction, ScoringReceipt } from './RacketScoringBoard';
 import { RallyDetailsForm } from './RallyDetailsForm';
 import type { RallyObservation } from '@/lib/sports/analytics/types';
@@ -238,6 +239,9 @@ export function SportCloudLiveScoreScreen({ sportId }: { sportId: ScoringSportId
   const restoredWinner = undoTarget?.payload.winner === 0 || undoTarget?.payload.winner === 1 ? setup.sideNames[undoTarget.payload.winner] : undefined;
   const recorded = receipt ?? (restoredWinner ? `Rally ${state.eventCount}: ${restoredWinner} won` : undefined);
   const scorePresentation = buildRacketScorePresentation(config, state, setup.events, setup.initialServer);
+  // Live video (flag-gated): stream this match from this phone. Not in spectator mode or for sports that cannot go live yet.
+  const streamSport = streamSportFromSportId(sportId);
+  const canGoLive = isLiveVideoEnabled() && mode !== 'view' && canScore && !state.isComplete && streamSport !== undefined && isStreamingSport(streamSport);
   return <RacketScoringPage title={`${setup.sideNames[0]} vs ${setup.sideNames[1]}`} context={state.isComplete ? `${config.name.toUpperCase()} · MATCH COMPLETE` : `${scorePresentation.context}${canScore ? '' : ' · VIEW'}`}>
     <RacketScoringBoard config={config} state={state} events={setup.events} initialServer={setup.initialServer} sideNames={setup.sideNames} sidePlayers={[feed.sideAPlayers, feed.sideBPlayers]} onPoint={canScore && !state.isComplete ? choosePointWinner : undefined} disabled={submitting} />
     {error ? <StageNotice retry={() => void load(true)}>{error}</StageNotice> : null}
@@ -261,7 +265,7 @@ export function SportCloudLiveScoreScreen({ sportId }: { sportId: ScoringSportId
     <Modal accessibilityLabel="Match controls" visible={controlsOpen} transparent animationType="fade" onRequestClose={() => setControlsOpen(false)}>
       <View style={styles.overlay}><View style={styles.dialog}><ScrollView contentContainerStyle={{ gap: 18 }}>
         <StageIntro eyebrow="MATCH CONTROLS" title="Manage the match." description="Tap a score card to record a rally." />
-        <StageList><StageRow title="View match history" detail="Recorded rallies and corrections" symbol="↗" onPress={() => { setControlsOpen(false); openFeed('history'); }} /><StageRow title="Match information" detail="Players, venue and rules" symbol="↗" onPress={() => { setControlsOpen(false); openFeed('info'); }} /><StageRow title="View as spectator" detail="Open the match view" symbol="↗" onPress={() => { setControlsOpen(false); openFeed(); }} /></StageList>
+        <StageList><StageRow title="View match history" detail="Recorded rallies and corrections" symbol="↗" onPress={() => { setControlsOpen(false); openFeed('history'); }} /><StageRow title="Match information" detail="Players, venue and rules" symbol="↗" onPress={() => { setControlsOpen(false); openFeed('info'); }} /><StageRow title="View as spectator" detail="Open the match view" symbol="↗" onPress={() => { setControlsOpen(false); openFeed(); }} />{canGoLive ? <StageRow title="Go live" detail="Stream this match from this phone's camera" symbol="↗" onPress={() => { setControlsOpen(false); router.push(`/${presentation.routeSegment}/match/${feed.id}/stream` as Href); }} /> : null}</StageList>
         <StageText variant="rowTitle">Selected match rules</StageText>
         <StageText muted>{sportRulesSummary(sportId, setup.options)}</StageText>
         <StageButton title="Back to match" onPress={() => setControlsOpen(false)} />

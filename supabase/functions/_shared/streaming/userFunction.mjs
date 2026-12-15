@@ -1,6 +1,6 @@
 import { ProviderError } from './cloudflare.mjs';
 import { MAX_REQUEST_BYTES } from './constants.mjs';
-import { CORS_HEADERS, UUID_PATTERN, bearerToken, fail, parseJsonObject, readBody } from './http.mjs';
+import { CORS_HEADERS, UUID_PATTERN, bearerToken, fail, parseJsonObject, readBody, streamMatchId, streamSport } from './http.mjs';
 
 /**
  * Shared wrapper for the signed-in stream functions (create, credentials, end):
@@ -39,7 +39,10 @@ export function createUserFunction(name, deps, run) {
   };
 }
 
-/** Validates body.streamId, loads the row and checks the caller may stream its match. */
+/**
+ * Validates body.streamId, loads the row and checks the caller may stream its
+ * match (cricket or racquet sport, by the row's link column).
+ */
 export async function loadAuthorisedStream(deps, body, token) {
   const { streamId } = body;
   if (typeof streamId !== 'string' || !UUID_PATTERN.test(streamId)) {
@@ -47,7 +50,7 @@ export async function loadAuthorisedStream(deps, body, token) {
   }
   const stream = await deps.store.getStream(streamId);
   if (!stream) return { response: fail('NOT_FOUND', 'Stream not found.') };
-  if (!(await deps.auth.canStream(token, stream.match_id))) {
+  if (!(await deps.auth.canStream(token, streamMatchId(stream), streamSport(stream)))) {
     return { response: fail('FORBIDDEN', 'Only the match scorer or a tournament organiser can manage this stream.') };
   }
   return { stream };

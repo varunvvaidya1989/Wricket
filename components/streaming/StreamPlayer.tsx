@@ -7,10 +7,11 @@ import { useAuth } from '@/components/providers/AuthProvider';
 import { LivePill } from '@/components/wricket/broadcast/BroadcastGraphics';
 import { Button } from '@/components/wricket/ui/Button';
 import { Text } from '@/components/wricket/ui/Text';
-import { isLiveVideoEnabled, requiresSignedPlayback, type MatchStream } from '@/lib/streaming/contract';
+import { isLiveVideoEnabled, requiresSignedPlayback, type MatchStream, type RacquetScoreSnapshot } from '@/lib/streaming/contract';
 import { DEFAULT_SPOILER_DELAY_MS, resolveSpoilerDelay, smoothDelayMs, type LatencySample } from '@/lib/streaming/spoilerGuard';
 import { colors, fonts } from '@/lib/wricket/presentation/design';
 
+import { RacquetScoreBug } from './RacquetScoreBug';
 import { signedPlaybackKind, withSignedSource } from './signedPlayback';
 import { StreamReportSheet } from './StreamReportSheet';
 import { canReportStream } from './streamReport';
@@ -27,12 +28,36 @@ function browserPlaysHls(): boolean {
   return document.createElement('video').canPlayType('application/vnd.apple.mpegurl') !== '';
 }
 
+/** Score over the video: the cricket bar or the racquet-sport bar. */
+export type StreamOverlayScore = ScoreBugSnapshot | RacquetScoreSnapshot;
+
+function isRacquetScore(score: StreamOverlayScore): score is RacquetScoreSnapshot {
+  return (score as { kind?: string }).kind === 'RACQUET';
+}
+
+/** What a screen needs to hold its own panels back in step with the video (spoiler guard). */
+export interface StreamPlaybackSync {
+  /** Current spoiler delay (measured or default). */
+  delayMs: number;
+  /** True while nothing new may be released (paused, buffering, reconnecting). */
+  hold: boolean;
+  /** True while the live picture (with its score) is on screen. */
+  live: boolean;
+}
+
 /**
  * Live (or replay) video for a match: 16:9, fullscreen and picture-in-picture,
  * with the spoiler-guarded score bug over the live picture and clear states
  * for starting, reconnecting, ended and unavailable.
+ *
+ * `guardScore={false}`: the caller passes a score it has already guarded
+ * (or the viewer chose "Show live score"). `onSync` reports the delay so a
+ * screen can hold its panels back too; `panelsSynced` changes the caption to say so.
  */
-export function StreamPlayer({ stream, score, onRetry, onClose }: { stream: MatchStream; score?: ScoreBugSnapshot; onRetry: () => void; onClose?: () => void }) {
+export function StreamPlayer({ stream, score, onRetry, onClose, guardScore = true, panelsSynced = false, onSync }: {
+  stream: MatchStream; score?: StreamOverlayScore; onRetry: () => void; onClose?: () => void;
+  guardScore?: boolean; panelsSynced?: boolean; onSync?: (sync: StreamPlaybackSync) => void;
+}) {
   const hlsSupported = useMemo(browserPlaysHls, []);
   const [playerError, setPlayerError] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -87,7 +112,13 @@ export function StreamPlayer({ stream, score, onRetry, onClose }: { stream: Matc
     });
   }, []);
 
-  const shownScore = useSpoilerGuardedSnapshot(view.showScoreBug ? score : undefined, delay.ms, !playing || view.kind !== 'live');
+  const hold = !playing || view.kind !== 'live';
+  const guardedScore = useSpoilerGuardedSnapshot<StreamOverlayScore>(view.showScoreBug && guardScore ? score : undefined, delay.ms, hold);
+  const shownScore = guardScore ? guardedScore : view.showScoreBug ? score : undefined;
+  // "live" follows the stream, not the overlay: a signed stream that is still
+  // connecting hides the overlay but must keep the page's panels guarded.
+  const videoLive = view.kind === 'live' || view.kind === 'reconnecting';
+  useEffect(() => { onSync?.({ delayMs: delay.ms, hold, live: videoLive }); }, [delay.ms, hold, onSync, videoLive]);
   const retry = () => {
     setPlayerError(false);
     setAttempt(value => value + 1);
@@ -99,7 +130,9 @@ export function StreamPlayer({ stream, score, onRetry, onClose }: { stream: Matc
     <View style={[styles.video, { aspectRatio: shape.aspectRatio, maxWidth: shape.fullscreenOrientation === 'portrait' ? 420 : 720 }]} accessibilityLabel={view.kind === 'replay' ? 'Match replay video' : 'Live match video'}>
       {view.source ? <VideoSurface key={sourceKey} source={view.source} live={view.kind !== 'replay'}
         onError={signedRequired ? onSignedPlayerError : () => setPlayerError(true)} onPlayingChange={setPlaying} onLatency={onLatency} onShape={setShape} fullscreenOrientation={shape.fullscreenOrientation} /> : null}
-      {view.showScoreBug && shownScore ? <StreamScoreBug snapshot={shownScore} /> : null}
+      {view.showScoreBug && shownScore ? isRacquetScore(shownScore)
+        ? <View pointerEvents="none" style={styles.racquetBug}><RacquetScoreBug score={shownScore} /></View>
+        : <StreamScoreBug snapshot={shownScore} /> : null}
       {view.title && !(view.kind === 'reconnecting' && playing) ? <View style={[styles.message, view.source ? styles.messageOverVideo : null]} accessibilityLiveRegion="polite">
         {view.kind === 'reconnecting' ? <ActivityIndicator color={colors.accent} /> : null}
         <Text variant="h3" style={styles.messageTitle} accessibilityRole="header">{view.title}</Text>
@@ -110,9 +143,9 @@ export function StreamPlayer({ stream, score, onRetry, onClose }: { stream: Matc
     <View style={styles.caption}>
       {view.kind === 'live' || view.kind === 'reconnecting' ? <LivePill label="LIVE VIDEO" /> : <Text style={styles.captionBadge}>{view.badge}</Text>}
       <Text style={styles.captionText} numberOfLines={1}>
-        {view.kind === 'live' ? `Overlay synced to video (~${Math.round(delay.ms / 1000)} s behind) · panels below are live data`
+        {view.kind === 'live' ? panelsSynced ? `Score synced to video (~${Math.round(delay.ms / 1000)} s behind)` : `Overlay synced to video (~${Math.round(delay.ms / 1000)} s behind) · panels below are live data`
           : view.kind === 'replay' ? 'Recording of this match'
-            : 'Panels below are live data'}
+            : panelsSynced ? 'Live score' : 'Panels below are live data'}
       </Text>
       {canReport ? <Pressable accessibilityRole="button" accessibilityLabel="Report this stream" onPress={() => setReportOpen(true)} hitSlop={8} style={({ pressed }) => [styles.close, pressed && { opacity: 0.7 }]}>
         <Text style={styles.closeText}>Report</Text>
@@ -121,7 +154,7 @@ export function StreamPlayer({ stream, score, onRetry, onClose }: { stream: Matc
         <Text style={styles.closeText}>✕ Close video</Text>
       </Pressable> : null}
     </View>
-    {canReport ? <StreamReportSheet streamId={stream.id} visible={reportOpen} onClose={() => setReportOpen(false)} /> : null}
+    {canReport ? <StreamReportSheet streamId={stream.id} sport={stream.sport} visible={reportOpen} onClose={() => setReportOpen(false)} /> : null}
   </View>;
 }
 
@@ -162,6 +195,7 @@ const styles = StyleSheet.create({
   messageTitle: { textAlign: 'center' },
   messageDetail: { textAlign: 'center' },
   spinner: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  racquetBug: { position: 'absolute', left: 8, bottom: 8, maxWidth: '64%' },
   caption: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 18, paddingVertical: 7, backgroundColor: colors.bg },
   captionBadge: { fontFamily: fonts.mono, fontSize: 9, letterSpacing: 1.4, color: colors.textMuted, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999, borderWidth: 1, borderColor: colors.border },
   close: { minHeight: 32, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 999, borderWidth: 1, borderColor: colors.border },

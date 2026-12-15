@@ -33,9 +33,13 @@ export function readCloudflareConfig(getEnv) {
  * stream-live/watch-live-stream/ and the live_inputs API reference). It
  * defaults to true when a caller does not say, so a mistake fails closed.
  */
-function liveInputSettings({ streamId, matchId, requireSignedURLs }, enabled) {
+function liveInputSettings({ streamId, matchId, sport, requireSignedURLs }, enabled) {
+  // Cricket keeps its original meta; other sports name theirs (sportstage-badminton-match-<id>).
+  const meta = !sport || sport === 'CRICKET'
+    ? { name: `sportstage-match-${matchId}`, sportstageStreamId: streamId, sportstageMatchId: matchId }
+    : { name: `sportstage-${sport.toLowerCase()}-match-${matchId}`, sportstageStreamId: streamId, sportstageMatchId: matchId, sportstageSport: sport };
   return {
-    meta: { name: `sportstage-match-${matchId}`, sportstageStreamId: streamId, sportstageMatchId: matchId },
+    meta,
     recording: {
       mode: 'automatic',
       timeoutSeconds: STREAM_LIMITS.reconnectGraceSeconds,

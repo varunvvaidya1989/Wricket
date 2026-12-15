@@ -13,6 +13,7 @@ import {
   type StreamUsage,
   type StreamPlaybackResponse,
   type StreamReportInput,
+  type StreamSport,
 } from './contract';
 
 /** Client for the live video backend. Shapes come from ./contract. */
@@ -26,7 +27,10 @@ export class StreamApiError extends Error {
 
 interface MatchStreamRow {
   id: string;
-  match_id: string;
+  /** Cricket match; null for racquet-sport streams. */
+  match_id: string | null;
+  /** Racquet-sport match (public.sport_scoring_matches); null for cricket. */
+  sport_scoring_match_id?: string | null;
   sport: MatchStream['sport'];
   status: MatchStream['status'];
   visibility: MatchStream['visibility'];
@@ -38,12 +42,12 @@ interface MatchStreamRow {
   end_reason?: StreamEndReason | null;
 }
 
-export const MATCH_STREAM_COLUMNS = 'id, match_id, sport, status, visibility, playback_url, replay_url, started_at, ended_at, created_at, end_reason';
+export const MATCH_STREAM_COLUMNS = 'id, match_id, sport_scoring_match_id, sport, status, visibility, playback_url, replay_url, started_at, ended_at, created_at, end_reason';
 
 export function mapMatchStream(row: MatchStreamRow): MatchStream {
   return {
     id: row.id,
-    matchId: row.match_id,
+    matchId: row.match_id ?? row.sport_scoring_match_id ?? '',
     sport: row.sport,
     status: row.status,
     visibility: row.visibility,
@@ -71,12 +75,17 @@ async function invoke<T>(name: string, body: Record<string, unknown>): Promise<T
 
 let channelCounter = 0;
 
+/** The match_streams column that holds a match id of this sport. */
+export function matchColumnFor(sport: StreamSport): 'match_id' | 'sport_scoring_match_id' {
+  return sport === 'CRICKET' ? 'match_id' : 'sport_scoring_match_id';
+}
+
 export const streamApi = {
   /** The newest stream for a match that the user is allowed to see, if any. */
-  async getForMatch(matchId: string): Promise<MatchStream | undefined> {
+  async getForMatch(matchId: string, sport: StreamSport = 'CRICKET'): Promise<MatchStream | undefined> {
     const { data, error } = await getSupabaseClient().from('match_streams')
       .select(MATCH_STREAM_COLUMNS)
-      .eq('match_id', matchId)
+      .eq(matchColumnFor(sport), matchId)
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
@@ -95,11 +104,11 @@ export const streamApi = {
   },
 
   /** Calls onChange whenever a stream row for this match changes. Returns unsubscribe. */
-  subscribeToMatch(matchId: string, onChange: () => void): () => void {
+  subscribeToMatch(matchId: string, onChange: () => void, sport: StreamSport = 'CRICKET'): () => void {
     const client = getSupabaseClient();
     channelCounter += 1;
     const channel = client.channel(`match-streams:${matchId}:${channelCounter}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'match_streams', filter: `match_id=eq.${matchId}` }, onChange)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'match_streams', filter: `${matchColumnFor(sport)}=eq.${matchId}` }, onChange)
       .subscribe();
     return () => { void client.removeChannel(channel); };
   },

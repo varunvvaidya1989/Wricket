@@ -2,7 +2,7 @@ import type { Ref } from 'react';
 import type { StyleProp, ViewStyle } from 'react-native';
 
 import type { QualityProfile } from '@/lib/streaming/contract';
-import type { HeatLevel } from '@/lib/streaming/qualitySelection';
+import type { HeatLevel, NetworkKind } from '@/lib/streaming/qualitySelection';
 
 /**
  * The only publisher API app code may use. Implemented by Publisher.tsx
@@ -18,6 +18,8 @@ export type PublisherEvent =
   | { type: 'disconnected'; willRetry: boolean }
   | { type: 'bitrate'; bps: number }
   | { type: 'heat'; level: HeatLevel }
+  /** The phone's default network switched while streaming (WIFI or CELLULAR). */
+  | { type: 'network'; kind: Exclude<NetworkKind, 'UNKNOWN'> }
   /** message is safe to show: it never contains the ingest URL or key. */
   | { type: 'error'; code: 'AUTH' | 'START' | 'UNKNOWN'; message: string };
 

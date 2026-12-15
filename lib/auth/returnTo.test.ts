@@ -72,3 +72,12 @@ describe('safeAuthReturnTo', () => {
     expect(safeAuthReturnTo(`/${sport}/competition/../account`)).toBeUndefined();
   });
 });
+
+describe('sport match return paths', () => {
+  it('accepts racquet match feed and watch pages only', () => {
+    expect(safeAuthReturnTo('/badminton/match/abc-123/watch')).toBe('/badminton/match/abc-123/watch');
+    expect(safeAuthReturnTo('/badminton/match/abc-123/feed')).toBe('/badminton/match/abc-123/feed');
+    expect(safeAuthReturnTo('/badminton/match/abc-123/score')).toBeUndefined();
+    expect(safeAuthReturnTo('/badminton/match/abc/watch?x=https://evil')).toBeUndefined();
+  });
+});

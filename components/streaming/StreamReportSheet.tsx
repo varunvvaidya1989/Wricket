@@ -3,16 +3,16 @@ import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleShee
 
 import { Button } from '@/components/wricket/ui/Button';
 import { Text } from '@/components/wricket/ui/Text';
-import type { StreamReportReason } from '@/lib/streaming/contract';
+import type { StreamReportReason, StreamSport } from '@/lib/streaming/contract';
 import { streamApi } from '@/lib/streaming/streamApi';
 import { colors, fonts } from '@/lib/wricket/presentation/design';
 
-import { buildStreamReport, STREAM_REPORT_DETAILS_MAX, STREAM_REPORT_REASONS } from './streamReport';
+import { buildStreamReport, STREAM_REPORT_DETAILS_MAX, streamReportReasonsFor } from './streamReport';
 
 type Phase = 'form' | 'sending' | 'sent';
 
 /** Bottom sheet for reporting a live stream or replay to moderators. */
-export function StreamReportSheet({ streamId, visible, onClose }: { streamId: string; visible: boolean; onClose: () => void }) {
+export function StreamReportSheet({ streamId, sport = 'CRICKET', visible, onClose }: { streamId: string; sport?: StreamSport; visible: boolean; onClose: () => void }) {
   const [reason, setReason] = useState<StreamReportReason>();
   const [details, setDetails] = useState('');
   const [phase, setPhase] = useState<Phase>('form');
@@ -54,7 +54,7 @@ export function StreamReportSheet({ streamId, visible, onClose }: { streamId: st
             <Text variant="h2" accessibilityRole="header">Report this stream</Text>
             <Text tone="muted">What is wrong with this video?</Text>
             <View accessibilityRole="radiogroup" accessibilityLabel="Reason" style={styles.reasons}>
-              {STREAM_REPORT_REASONS.map(item => {
+              {streamReportReasonsFor(sport).map(item => {
                 const selected = reason === item.reason;
                 return <Pressable key={item.reason} accessibilityRole="radio" accessibilityState={{ checked: selected, disabled: phase === 'sending' }}
                   accessibilityLabel={item.label} accessibilityHint={item.detail} disabled={phase === 'sending'}

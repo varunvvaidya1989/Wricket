@@ -96,6 +96,7 @@ export type PublisherAction =
   /** willRetry: the publisher library is already retrying on its own. */
   | { type: 'CONNECTION_LOST'; at: number; willRetry: boolean }
   | { type: 'RECONNECT_ATTEMPTED'; at: number }
+  /** An automatic step-down while on air. Never to SMOOTH_60. */
   | { type: 'PROFILE_CHANGED'; profileId: QualityProfileId }
   | { type: 'TICK'; at: number }
   | { type: 'END'; at: number }
@@ -211,7 +212,8 @@ export function publisherReducer(state: PublisherState, action: PublisherAction)
       return { ...state, reconnectAttempts: state.reconnectAttempts + 1, retryPending: false, nextReconnectAt: undefined };
 
     case 'PROFILE_CHANGED':
-      return isStreamActive(state) ? { ...state, profileId: action.profileId } : state;
+      // Automatic switches only ever step down: SMOOTH_60 is the streamer's opt-in, never a target.
+      return isStreamActive(state) && action.profileId !== 'SMOOTH_60' ? { ...state, profileId: action.profileId } : state;
 
     case 'TICK': {
       if (state.phase === 'CONNECTING' && state.connectingSince !== undefined

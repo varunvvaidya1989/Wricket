@@ -1,13 +1,19 @@
 import * as Linking from 'expo-linking';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { Modal, ScrollView, Share, StyleSheet, View } from 'react-native';
+import { Modal, ScrollView, Share, StyleSheet, Switch, View } from 'react-native';
 
 import { useAuth } from '@/components/providers/AuthProvider';
 import { TournamentSponsors } from '@/components/sponsors/TournamentSponsors';
 import { RacquetScorePanel } from '@/components/sports/scoring/RacquetScorePanel';
+import { StreamPlayer, type StreamPlaybackSync } from '@/components/streaming/StreamPlayer';
+import { useSpoilerGuardedSnapshot } from '@/components/streaming/StreamScoreBug';
 import { SPORT_CONFIGS, SPORT_PRESENTATION, activePointEvents, replay, sportRulesSummary, type ScoringSportId } from '@/lib/sports/scoring';
 import { buildSportMatchTimeline } from '@/lib/sports/platform/sportMatchTimeline';
+import { isLiveVideoEnabled, isStreamingSport, streamSportFromSportId } from '@/lib/streaming/contract';
+import { racquetScoreFromFeed } from '@/lib/streaming/racquetScoreSnapshot';
+import { DEFAULT_SPOILER_DELAY_MS } from '@/lib/streaming/spoilerGuard';
+import { useMatchStream } from '@/lib/streaming/useMatchStream';
 import { sportScoringApi, type SportCloudMatchFeed } from '@/lib/supabase/sportScoringApi';
 import { supabaseErrorMessage } from '@/lib/supabase/errorMessage';
 import { StageButton, StageIntro, StageList, StageNotice, StagePage, StageRow, StageText, stageColors as colors } from './StageUI';
@@ -56,8 +62,33 @@ export function SportCloudMatchFeedScreen({ sportId }: { sportId: ScoringSportId
     const sideNames = [feed.participantA, feed.participantB] as const;
     return { options, sideNames, state: replay(config, activePointEvents(feed.events), settings), timeline: buildSportMatchTimeline(config, feed.events, sideNames, settings) };
   }, [config, feed, feedOwner, id, owner]);
+  // Live video (flag on, streaming sports only): player on the watch tab, and the
+  // score panel and rally list held back with the video (spoiler guard).
+  const streamSport = streamSportFromSportId(sportId);
+  const videoSport = isLiveVideoEnabled() && streamSport && streamSport !== 'CRICKET' && isStreamingSport(streamSport) ? streamSport : undefined;
+  const liveVideo = useMatchStream(videoSport ? id : undefined, videoSport);
+  const [closedStreamId, setClosedStreamId] = useState<string>();
+  const [showLiveScore, setShowLiveScore] = useState(false);
+  const [sync, setSync] = useState<StreamPlaybackSync>();
+  const onSync = useCallback((next: StreamPlaybackSync) => {
+    // Round the smoothed delay so small latency jitter does not re-render the page.
+    const rounded = { ...next, delayMs: Math.round(next.delayMs / 500) * 500 };
+    setSync(current => current && current.delayMs === rounded.delayMs && current.hold === rounded.hold && current.live === rounded.live ? current : rounded);
+  }, []);
+  const videoOnScreen = tab === 'watch' && Boolean(liveVideo.stream) && closedStreamId !== liveVideo.stream?.id;
+  const guarding = videoOnScreen && (sync?.live ?? true) && !showLiveScore;
+  const panels = useMemo(() => {
+    if (!videoSport || !feed || !view) return undefined;
+    const score = racquetScoreFromFeed(feed, videoSport);
+    if (!score) return undefined;
+    // Any new event (points, undos, corrections) changes the key, so it is delayed too.
+    return { key: `${score.key}#${feed.events.length}#${feed.events.at(-1)?.sequence ?? 0}`, score, state: view.state, timeline: view.timeline, status: feed.status };
+  }, [feed, videoSport, view]);
+  const guardedPanels = useSpoilerGuardedSnapshot(panels, sync?.delayMs ?? DEFAULT_SPOILER_DELAY_MS, videoOnScreen ? sync?.hold ?? true : false);
   if (loading && !view) return <StagePage focused title="Match view" eyebrow={config.name.toUpperCase()}><StageNotice>Opening the match · getting the latest score…</StageNotice></StagePage>;
   if (!feed || !view) return <StagePage focused title="Match view" eyebrow={config.name.toUpperCase()}><StageIntro title="Match unavailable." description={error ?? 'This match could not be restored for your account.'} /><StageButton title="Try again" onPress={() => void load()} /></StagePage>;
+  const shown = guarding ? guardedPanels : view;
+  const statusLabel = (guarding ? guardedPanels?.status ?? 'LIVE' : feed.status).replaceAll('_', ' ');
   const header = tab === 'history' ? 'Rally history' : tab === 'info' ? 'Match information' : `${feed.participantA} vs ${feed.participantB}`;
   const share = async () => {
     setShareError(undefined);
@@ -66,15 +97,28 @@ export function SportCloudMatchFeedScreen({ sportId }: { sportId: ScoringSportId
       await Share.share({ title: `${config.name} match`, message: `${feed.participantA} vs ${feed.participantB} · ${feed.headlineScore}\n${url}`, url });
     } catch (cause) { setShareError(supabaseErrorMessage(cause, 'Sharing is unavailable on this device.')); }
   };
-  return <StagePage focused title={header} eyebrow={`${config.name.toUpperCase()} · ${feed.status.replaceAll('_', ' ')}`} onBack={tab !== 'watch' ? () => router.setParams({ tab: 'watch' }) : undefined}>
+  return <StagePage focused title={header} eyebrow={`${config.name.toUpperCase()} · ${statusLabel}`} onBack={tab !== 'watch' ? () => router.setParams({ tab: 'watch' }) : undefined}>
     {error ? <StageNotice retry={() => void load(true)}>{error} The last loaded score remains visible.</StageNotice> : null}
     {tab === 'watch' ? <>
-      <RacquetScorePanel config={config} state={view.state} sideNames={view.sideNames} accent={colors.accent} />
-      {view.state.isComplete && view.state.winner !== undefined ? <StageIntro eyebrow="MATCH WINNER" title={view.sideNames[view.state.winner]} description="Completed result from the recorded match." /> : null}
-      <StageNotice>{feed.status.replaceAll('_', ' ')} · {realtimeConnected ? 'Live updates connected' : 'Live updates reconnecting'} · Score updated {new Date(feed.updatedAt).toLocaleString()}</StageNotice>
+      {videoOnScreen && liveVideo.stream ? <View style={styles.video}>
+        <StreamPlayer stream={liveVideo.stream} score={guarding ? guardedPanels?.score : panels?.score} guardScore={false} panelsSynced={!showLiveScore}
+          onSync={onSync} onRetry={liveVideo.reload} onClose={() => setClosedStreamId(liveVideo.stream?.id)} />
+        {sync?.live ?? true ? <View style={styles.liveToggle}>
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <StageText variant="rowTitle">Show live score</StageText>
+            <StageText variant="small" muted>{showLiveScore ? 'The score may show a rally before the video does.' : 'Score and rallies are held back to match the video.'}</StageText>
+          </View>
+          <Switch value={showLiveScore} onValueChange={setShowLiveScore} accessibilityLabel="Show live score" trackColor={{ true: colors.accent }} />
+        </View> : null}
+      </View> : null}
+      {shown ? <>
+        <RacquetScorePanel config={config} state={shown.state} sideNames={view.sideNames} accent={colors.accent} />
+        {shown.state.isComplete && shown.state.winner !== undefined ? <StageIntro eyebrow="MATCH WINNER" title={view.sideNames[shown.state.winner]} description="Completed result from the recorded match." /> : null}
+      </> : <StageNotice>Syncing the score with the video…</StageNotice>}
+      <StageNotice>{statusLabel} · {realtimeConnected ? 'Live updates connected' : 'Live updates reconnecting'} · Score updated {new Date(feed.updatedAt).toLocaleString()}</StageNotice>
       {feed.competitionId ? <TournamentSponsors key={feed.competitionId} parent={{ kind: 'sport', id: feed.competitionId }} placement="match" /> : null}
       <StageText variant="eyebrow" muted>MATCH PROGRESS</StageText>
-      {view.timeline.length ? <View style={styles.timeline}>{view.timeline.slice(0, 3).map(item => <FeedEvent key={item.event.sequence} item={item} />)}</View> : <StageNotice>Waiting for the first rally. Recorded updates will appear here.</StageNotice>}
+      {!shown ? null : shown.timeline.length ? <View style={styles.timeline}>{shown.timeline.slice(0, 3).map(item => <FeedEvent key={item.event.sequence} item={item} />)}</View> : <StageNotice>Waiting for the first rally. Recorded updates will appear here.</StageNotice>}
       <StageList><StageRow title="Rally history" detail="Recorded rallies and corrections" symbol="↗" onPress={() => router.setParams({ tab: 'history' })} /><StageRow title="Match information" detail="Players, venue and selected rules" symbol="↗" onPress={() => router.setParams({ tab: 'info' })} /></StageList>
       <StageButton title="Share match" onPress={() => setShareOpen(true)} />
     </> : tab === 'history' ? <>
@@ -99,6 +143,8 @@ function FeedEvent({ item }: { item: ReturnType<typeof buildSportMatchTimeline>[
 }
 
 const styles = StyleSheet.create({
+  video: { borderWidth: 1, borderColor: colors.border, borderRadius: 16, overflow: 'hidden', backgroundColor: colors.surface },
+  liveToggle: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10 },
   timeline: { borderWidth: 1, borderColor: colors.border, borderRadius: 16, backgroundColor: colors.surface, overflow: 'hidden' },
   event: { padding: 16, borderBottomWidth: 1, borderBottomColor: colors.border, flexDirection: 'row', gap: 12 },
   sequence: { width: 36, height: 36, borderRadius: 10, borderWidth: 1, borderColor: '#42563a', backgroundColor: '#263b25', alignItems: 'center', justifyContent: 'center' },

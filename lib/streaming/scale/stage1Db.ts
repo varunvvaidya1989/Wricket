@@ -71,12 +71,36 @@ export interface Persona { name: string; account: string | null; role: DbRole }
 export const SERVICE: Persona = { name: 'service', account: null, role: 'service_role' };
 export const ANON: Persona = { name: 'anon', account: null, role: 'anon' };
 
+/** Every migration file name, in apply order. */
+export function migrationFiles(): string[] {
+  return readdirSync(MIGRATIONS_DIR).filter(file => file.endsWith('.sql')).sort();
+}
+
+/** Applies the given migration files, in order. */
+export async function applyMigrations(db: PGlite, files: readonly string[]): Promise<void> {
+  for (const file of files) await db.exec(readFileSync(resolve(MIGRATIONS_DIR, file), 'utf8'));
+}
+
+/**
+ * Fresh database with every migration before `file` applied. Returns the
+ * files still to apply (`file` first), so a test can seed "production" rows,
+ * then apply the change under test on top of them.
+ */
+export async function createDbBefore(file: string): Promise<{ db: PGlite; remaining: string[] }> {
+  const files = migrationFiles();
+  const index = files.indexOf(file);
+  if (index < 0) throw new Error(`Migration ${file} not found`);
+  const db = new PGlite({ extensions: { pg_trgm } });
+  await db.exec(SUPABASE_STUBS + REALTIME_STUB);
+  await applyMigrations(db, files.slice(0, index));
+  return { db, remaining: files.slice(index) };
+}
+
 /** Fresh database with every migration applied (stage 1 included, triggers installed). */
 export async function createStage1Db(): Promise<PGlite> {
   const db = new PGlite({ extensions: { pg_trgm } });
   await db.exec(SUPABASE_STUBS + REALTIME_STUB);
-  const files = readdirSync(MIGRATIONS_DIR).filter(file => file.endsWith('.sql')).sort();
-  for (const file of files) await db.exec(readFileSync(resolve(MIGRATIONS_DIR, file), 'utf8'));
+  await applyMigrations(db, migrationFiles());
   return db;
 }
 
@@ -139,6 +163,7 @@ class RestQuery implements PromiseLike<RestResult> {
   private mode: 'many' | 'single' | 'maybe' = 'many';
   private head = false;
   private payload: Record<string, unknown> | undefined;
+  private conflict: string | undefined;
 
   constructor(private readonly client: RestClient, private readonly table: string) {}
 
@@ -149,6 +174,13 @@ class RestQuery implements PromiseLike<RestResult> {
     return this;
   }
   insert(row: Record<string, unknown>) { this.op = 'insert'; this.payload = row; return this; }
+  /** Only the ignoreDuplicates form (insert ... on conflict do nothing), as streamApi.report uses it. */
+  upsert(row: Record<string, unknown>, options: { onConflict: string; ignoreDuplicates: true }) {
+    this.op = 'insert';
+    this.payload = row;
+    this.conflict = columnList(options.onConflict);
+    return this;
+  }
   update(patch: Record<string, unknown>) { this.op = 'update'; this.payload = patch; return this; }
   eq(column: string, value: unknown) { this.filters.push(p => `${ident(column)} = ${p(value)}`); return this; }
   neq(column: string, value: unknown) { this.filters.push(p => `${ident(column)} <> ${p(value)}`); return this; }
@@ -188,9 +220,12 @@ class RestQuery implements PromiseLike<RestResult> {
       const columns = Object.keys(this.payload ?? {}).map(ident);
       const source = `jsonb_populate_record(null::${table}, ${p(JSON.stringify(this.payload ?? {}))}::jsonb)`;
       const write = this.op === 'insert'
-        ? `insert into ${table}(${columns.join(', ')}) select ${columns.join(', ')} from ${source} returning *`
+        ? `insert into ${table}(${columns.join(', ')}) select ${columns.join(', ')} from ${source}${this.conflict ? ` on conflict (${this.conflict}) do nothing` : ''} returning *`
         : `update ${table} set (${columns.join(', ')}) = (select ${columns.join(', ')} from ${source})${where} returning *`;
-      sql = `with w as (${write}) select coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb) as value from (select ${columnList(this.returning ?? '*')} from w) t`;
+      // No .select() after an upsert: PostgREST's return=minimal, so no RETURNING (no SELECT right needed).
+      sql = this.conflict && this.returning === undefined
+        ? `with w as (${write.replace(/ returning \*$/, '')}) select '[]'::jsonb as value`
+        : `with w as (${write}) select coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb) as value from (select ${columnList(this.returning ?? '*')} from w) t`;
     }
     this.client.log.push({ kind, target: this.table });
     try {

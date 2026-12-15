@@ -1,11 +1,15 @@
 // Test doubles for the stream-* handler tests (Vitest only; never deployed).
 import { vi } from 'vitest';
 
-import type { CloudflareStream, StreamRow, StreamStore, SweepCutoffs, UsageRow, UserAuth, UserFunctionDeps } from './types.d.mts';
+import type { CloudflareStream, SportMatch, StreamRow, StreamSport, StreamStore, SweepCutoffs, UsageRow, UserAuth, UserFunctionDeps } from './types.d.mts';
 
 export const USER = '00000000-0000-4000-8000-0000000000a1';
 export const OTHER_USER = '00000000-0000-4000-8000-0000000000a2';
 export const MATCH = '00000000-0000-4000-8000-0000000000b1';
+/** A badminton competition match and a badminton friendly (public.sport_scoring_matches). */
+export const SPORT_MATCH = '00000000-0000-4000-8000-0000000000b2';
+export const FRIENDLY_SPORT_MATCH = '00000000-0000-4000-8000-0000000000b3';
+export const SPORT_BILLING_OWNER = '00000000-0000-4000-8000-0000000000f2';
 export const STREAM = '00000000-0000-4000-8000-0000000000c1';
 export const INPUT = 'f0e1d2c3b4a5968778695a4b3c2d1e0f';
 export const STREAM_KEY = 'secret-stream-key-abc123';
@@ -27,27 +31,56 @@ export function streamRow(overrides: Partial<StreamRow> = {}): StreamRow {
   };
 }
 
-export function fakeStore(rows: StreamRow[] = [], matches: Record<string, string> = { [MATCH]: 'IN_PROGRESS' }) {
+/** A racquet-sport stream row (sport_scoring_match_id set, match_id null). */
+export function sportStreamRow(overrides: Partial<StreamRow> = {}): StreamRow {
+  return streamRow({ match_id: null, sport_scoring_match_id: SPORT_MATCH, sport: 'BADMINTON', billing_owner_id: SPORT_BILLING_OWNER, ...overrides });
+}
+
+export function defaultSportMatches(): Record<string, Omit<SportMatch, 'id'>> {
+  return {
+    [SPORT_MATCH]: { status: 'LIVE', sport: 'BADMINTON', friendly: false },
+    [FRIENDLY_SPORT_MATCH]: { status: 'SCHEDULED', sport: 'BADMINTON', friendly: true },
+  };
+}
+
+/** The match a row links to, in the column of its sport (mirrors match_streams). */
+const linkOf = (row: Partial<StreamRow>) => row.match_id ?? row.sport_scoring_match_id ?? '';
+const sameLink = (row: Partial<StreamRow>, matchId: string, sport: StreamSport) =>
+  (sport === 'CRICKET' ? row.match_id === matchId : row.sport_scoring_match_id === matchId);
+
+export function fakeStore(
+  rows: StreamRow[] = [],
+  matches: Record<string, string> = { [MATCH]: 'IN_PROGRESS' },
+  sportMatches: Record<string, Omit<SportMatch, 'id'>> = defaultSportMatches(),
+) {
   let counter = 0;
-  const isModerationBlocked = (matchId: string) =>
-    rows.some(row => row.match_id === matchId && row.end_reason === 'ADMIN' && !row.moderation_cleared_at);
+  const isModerationBlocked = (matchId: string, sport: StreamSport = 'CRICKET') =>
+    rows.some(row => sameLink(row, matchId, sport) && row.end_reason === 'ADMIN' && !row.moderation_cleared_at);
   const store = {
     rows,
     getMatch: vi.fn(async (id: string) => (matches[id] ? { id, status: matches[id] } : null)),
+    getSportMatch: vi.fn(async (id: string): Promise<SportMatch | null> => (sportMatches[id] ? { id, ...sportMatches[id] } : null)),
     getStream: vi.fn(async (id: string) => rows.find(row => row.id === id) ?? null),
-    findActiveStream: vi.fn(async (matchId: string) => rows.find(row => row.match_id === matchId && ACTIVE.includes(row.status)) ?? null),
-    isModerationBlocked: vi.fn(async (matchId: string) => isModerationBlocked(matchId)),
+    findActiveStream: vi.fn(async (matchId: string, sport: StreamSport = 'CRICKET') =>
+      rows.find(row => sameLink(row, matchId, sport) && ACTIVE.includes(row.status)) ?? null),
+    isModerationBlocked: vi.fn(async (matchId: string, sport: StreamSport = 'CRICKET') => isModerationBlocked(matchId, sport)),
     findStreamByInputId: vi.fn(async (inputId: string) => rows.find(row => row.provider_input_id === inputId) ?? null),
-    getBillingOwner: vi.fn(async (matchId: string): Promise<string | null> => (matches[matchId] ? BILLING_OWNER : null)),
+    getBillingOwner: vi.fn(async (matchId: string, sport: StreamSport = 'CRICKET'): Promise<string | null> => {
+      if (sport === 'CRICKET') return matches[matchId] ? BILLING_OWNER : null;
+      return sportMatches[matchId] ? SPORT_BILLING_OWNER : null;
+    }),
     getUsage: vi.fn(async (_owner: string) => usageRow()),
     countCreatedSince: vi.fn(async (userId: string, sinceIso: string) =>
       rows.filter(row => row.created_by === userId && row.created_at >= sinceIso).length),
     listOverBudgetStreamIds: vi.fn(async (_limit: number): Promise<string[]> => []),
     insertStream: vi.fn(async (row: Partial<StreamRow>) => {
-      if (rows.some(existing => existing.match_id === row.match_id && ACTIVE.includes(existing.status))
-        || isModerationBlocked(row.match_id ?? '')) return null;
+      const sport = row.sport ?? 'CRICKET';
+      if (rows.some(existing => sameLink(existing, linkOf(row), sport) && ACTIVE.includes(existing.status))
+        || isModerationBlocked(linkOf(row), sport)) return null;
       counter += 1;
-      const created = streamRow({ ...row, id: `00000000-0000-4000-8000-00000000d00${counter}`, provider_input_id: null, playback_url: null });
+      // Mirrors the match_streams_prepare trigger: the billing owner comes from the match.
+      const billing = sport === 'CRICKET' ? BILLING_OWNER : SPORT_BILLING_OWNER;
+      const created = streamRow({ match_id: null, ...row, id: `00000000-0000-4000-8000-00000000d00${counter}`, provider_input_id: null, playback_url: null, billing_owner_id: billing });
       rows.push(created);
       return created;
     }),

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { ProviderError } from '../_shared/streaming/cloudflare.mjs';
-import { INPUT, MATCH, NOW, STREAM, USER, deps, fakeAuth, fakeStore, post, read, streamRow } from '../_shared/streaming/testing';
+import { INPUT, MATCH, NOW, SPORT_MATCH, STREAM, USER, deps, fakeAuth, fakeStore, post, read, sportStreamRow, streamRow } from '../_shared/streaming/testing';
 import { createStreamEndHandler } from './handler.mjs';
 
 const request = (token: string | null = 'user-jwt') => post({ streamId: STREAM }, { token });
@@ -56,5 +56,27 @@ describe('stream-end', () => {
     const d = deps({ store: fakeStore([streamRow({ status: 'FAILED', ended_at: NOW.toISOString(), end_reason: 'PROVIDER', provider_input_id: null })]) });
     expect(await read(await createStreamEndHandler(d)(request()))).toMatchObject({ status: 200, body: { stream: { status: 'FAILED', endReason: 'PROVIDER' } } });
     expect(d.store.updateStream).not.toHaveBeenCalled();
+  });
+});
+
+describe('stream-end for racquet sports', () => {
+  it('authorises with the sport match and ends the stream', async () => {
+    const d = deps({ store: fakeStore([sportStreamRow({ status: 'LIVE' })]) });
+    const result = await read(await createStreamEndHandler(d)(request()));
+    expect(result).toMatchObject({ status: 200, body: { stream: { id: STREAM, matchId: SPORT_MATCH, sport: 'BADMINTON', status: 'ENDED', endReason: 'USER' } } });
+    expect(d.auth.canStream).toHaveBeenCalledWith('user-jwt', SPORT_MATCH, 'BADMINTON');
+    expect(d.cloudflare.disableLiveInput).toHaveBeenCalledWith(INPUT, { streamId: STREAM, matchId: SPORT_MATCH, sport: 'BADMINTON', requireSignedURLs: true });
+  });
+
+  it('forbids users who cannot stream the sport match', async () => {
+    const d = deps({ store: fakeStore([sportStreamRow({ status: 'LIVE' })]), auth: fakeAuth({ allowed: false }) });
+    expect(await read(await createStreamEndHandler(d)(request()))).toMatchObject({ status: 403, body: { code: 'FORBIDDEN' } });
+    expect(d.cloudflare.disableLiveInput).not.toHaveBeenCalled();
+  });
+
+  it('still authorises cricket rows with the cricket match', async () => {
+    const d = deps({ store: fakeStore([streamRow({ status: 'LIVE' })]) });
+    await createStreamEndHandler(d)(request());
+    expect(d.auth.canStream).toHaveBeenCalledWith('user-jwt', MATCH, 'CRICKET');
   });
 });

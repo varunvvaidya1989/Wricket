@@ -9,11 +9,38 @@
 
 export type StreamStatus = 'CREATED' | 'LIVE' | 'RECONNECTING' | 'ENDED' | 'FAILED';
 export type StreamVisibility = 'PUBLIC' | 'TOURNAMENT' | 'FOLLOWERS';
-export type StreamSport = 'CRICKET';
+/**
+ * Sports a stream can belong to. CRICKET streams link to public.matches; the
+ * racquet sports link to public.sport_scoring_matches
+ * (docs/streaming/badminton-streaming-requirements.md).
+ */
+export type StreamSport = 'CRICKET' | 'BADMINTON' | 'TENNIS' | 'PADEL' | 'TABLE_TENNIS' | 'PICKLEBALL';
+
+/**
+ * Sports that may go live today. The database accepts every StreamSport;
+ * stream-create refuses the others. Add a sport here (and in the functions'
+ * constants.mjs) to launch it.
+ */
+export const STREAMING_SPORTS: readonly StreamSport[] = ['CRICKET', 'BADMINTON'];
+
+export function isStreamingSport(sport: StreamSport): boolean {
+  return STREAMING_SPORTS.includes(sport);
+}
+
+/** The app's sport id (lib/sports, e.g. 'badminton', 'table-tennis') as a StreamSport. */
+export function streamSportFromSportId(sportId: string): StreamSport | undefined {
+  const value = sportId.trim().toUpperCase().replace(/-/g, '_');
+  return (['CRICKET', 'BADMINTON', 'TENNIS', 'PADEL', 'TABLE_TENNIS', 'PICKLEBALL'] as const)
+    .find(sport => sport === value);
+}
 
 /** One row of public.match_streams as the client sees it (no secrets). */
 export interface MatchStream {
   id: string;
+  /**
+   * The match in its own sport: public.matches.id for CRICKET,
+   * public.sport_scoring_matches.id for the racquet sports.
+   */
   matchId: string;
   sport: StreamSport;
   status: StreamStatus;
@@ -58,7 +85,24 @@ export const STREAM_FUNCTIONS = {
 } as const;
 
 /** stream-create: the match's scorer or tournament organiser creates (idempotent per match). */
-export interface CreateStreamRequest { matchId: string; visibility: StreamVisibility }
+export interface CreateStreamRequest {
+  matchId: string;
+  visibility: StreamVisibility;
+  /** Defaults to CRICKET, so older apps keep working. */
+  sport?: StreamSport;
+}
+
+/**
+ * Visibilities a sport offers. Racquet-sport streams have no FOLLOWERS option
+ * (following a sport match is self-service, so it is no audience), and a
+ * friendly (no competition) can only be streamed to its players: TOURNAMENT
+ * means "the match's participants" there. PUBLIC racquet streams are open to
+ * guests when the competition is PUBLIC.
+ */
+export function streamVisibilitiesFor(sport: StreamSport, options: { friendly: boolean }): readonly StreamVisibility[] {
+  if (sport === 'CRICKET') return ['PUBLIC', 'TOURNAMENT', 'FOLLOWERS'];
+  return options.friendly ? ['TOURNAMENT'] : ['PUBLIC', 'TOURNAMENT'];
+}
 export interface CreateStreamResponse { stream: MatchStream; usage: StreamUsage }
 
 /**
@@ -82,7 +126,8 @@ export interface AdminEndStreamRequest { streamId: string; reason: string }
 export interface AdminEndStreamResponse { stream: MatchStream }
 
 /** Viewer reports: inserted straight into public.stream_reports under RLS. */
-export type StreamReportReason = 'INAPPROPRIATE' | 'NOT_CRICKET' | 'PRIVACY' | 'COPYRIGHT' | 'OTHER';
+/** NOT_CRICKET stays valid for existing reports; racquet-sport streams use NOT_THIS_MATCH. */
+export type StreamReportReason = 'INAPPROPRIATE' | 'NOT_CRICKET' | 'NOT_THIS_MATCH' | 'PRIVACY' | 'COPYRIGHT' | 'OTHER';
 export interface StreamReportInput { streamId: string; reason: StreamReportReason; details?: string }
 
 /**
@@ -111,14 +156,16 @@ export type StreamErrorCode =
   | 'ALREADY_ENDED'
   | 'PROVIDER_UNAVAILABLE'
   | 'MINUTES_BUDGET_EXCEEDED'
-  | 'RATE_LIMITED';
+  | 'RATE_LIMITED'
+  /** stream-create: this sport cannot go live yet (see STREAMING_SPORTS). */
+  | 'SPORT_NOT_AVAILABLE';
 
 /**
  * Publisher quality profiles (plan §4). 4-second keyframes: Cloudflare ends ingest
  * (ERR_GOP_OUT_OF_RANGE) outside 2-8 s and recommends 4 s; exactly 2 s let encoder
  * jitter fall below the limit. YouTube accepts up to 4 s.
  */
-export type QualityProfileId = 'STANDARD' | 'DATA_SAVER' | 'EMERGENCY';
+export type QualityProfileId = 'SMOOTH_60' | 'STANDARD' | 'DATA_SAVER' | 'EMERGENCY';
 export interface QualityProfile {
   id: QualityProfileId;
   label: string;
@@ -133,10 +180,51 @@ export interface QualityProfile {
 }
 
 export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfile> = {
+  /** Opt-in, Wi-Fi only, for fast racquet play (shuttle speed). Never chosen automatically. */
+  SMOOTH_60: { id: 'SMOOTH_60', label: 'Smooth 720p 60 fps', width: 1280, height: 720, fps: 60, videoBitrate: 4_000_000, minVideoBitrate: 2_500_000, maxVideoBitrate: 5_000_000, audioBitrate: 128_000, keyframeIntervalSeconds: 4 },
   STANDARD: { id: 'STANDARD', label: 'Standard 720p', width: 1280, height: 720, fps: 30, videoBitrate: 2_500_000, minVideoBitrate: 1_500_000, maxVideoBitrate: 3_500_000, audioBitrate: 128_000, keyframeIntervalSeconds: 4 },
   DATA_SAVER: { id: 'DATA_SAVER', label: 'Data saver 480p', width: 854, height: 480, fps: 30, videoBitrate: 1_200_000, minVideoBitrate: 700_000, maxVideoBitrate: 1_600_000, audioBitrate: 96_000, keyframeIntervalSeconds: 4 },
   EMERGENCY: { id: 'EMERGENCY', label: 'Emergency 360p', width: 640, height: 360, fps: 25, videoBitrate: 600_000, minVideoBitrate: 400_000, maxVideoBitrate: 800_000, audioBitrate: 64_000, keyframeIntervalSeconds: 4 },
 };
+
+/** Quality profiles a sport may use. SMOOTH_60 is an opt-in for racquet sports. */
+export function qualityProfilesFor(sport: StreamSport): readonly QualityProfileId[] {
+  return sport === 'CRICKET'
+    ? ['STANDARD', 'DATA_SAVER', 'EMERGENCY']
+    : ['SMOOTH_60', 'STANDARD', 'DATA_SAVER', 'EMERGENCY'];
+}
+
+/**
+ * Score shown over a racquet-sport stream (score bar on the streaming phone
+ * and in the player). Built from the sport scoring feed for signed-in viewers
+ * (detail FULL) or from the guest-safe public snapshot (detail HEADLINE: no
+ * serve marker or completed games).
+ */
+export interface RacquetScoreSide {
+  name: string;
+  /** Games (badminton, table tennis, pickleball) or sets (tennis, padel) won. */
+  unitsWon: number;
+  /** Points in the current game, in the sport's notation ("15", "AD", "11"). */
+  currentScore: string;
+  serving: boolean;
+}
+
+export interface RacquetScoreSnapshot {
+  kind: 'RACQUET';
+  /** Changes whenever anything shown changes; the spoiler guard dedupes on it. */
+  key: string;
+  sport: StreamSport;
+  detail: 'FULL' | 'HEADLINE';
+  status: 'SCHEDULED' | 'LIVE' | 'COMPLETED' | 'ABANDONED';
+  sides: readonly [RacquetScoreSide, RacquetScoreSide];
+  /** Completed games or sets, oldest first: [side A, side B] points. Empty for HEADLINE. */
+  rounds: readonly (readonly [number, number])[];
+  /** e.g. "GAME 3", "TIE-BREAK". */
+  currentUnitLabel?: string;
+  /** e.g. "MATCH POINT", "GAME POINT". */
+  context?: string;
+  winnerName?: string;
+}
 
 /** Safety limits (plan §7). */
 export const STREAM_LIMITS = {

@@ -1,4 +1,4 @@
-import { ACTIVE_STREAM_STATUSES, STREAM_ROW_COLUMNS } from './constants.mjs';
+import { ACTIVE_STREAM_STATUSES, STREAM_ROW_COLUMNS, matchColumnFor } from './constants.mjs';
 
 export class StoreError extends Error {
   constructor(operation) {
@@ -23,13 +23,31 @@ export function createStreamStore(client) {
     getMatch: matchId => single('match read',
       client.from('matches').select('id, status').eq('id', matchId).maybeSingle()),
 
+    /**
+     * A racquet-sport match (public.sport_scoring_matches) with its StreamSport
+     * (sports.code) and whether it is a friendly (no competition).
+     */
+    async getSportMatch(matchId) {
+      const match = await single('sport match read', client.from('sport_scoring_matches')
+        .select('id, status, sport_id, competition_id').eq('id', matchId).maybeSingle());
+      if (!match) return null;
+      const sport = await single('sport read', client.from('sports').select('code').eq('id', match.sport_id).maybeSingle());
+      if (!sport) throw new StoreError('sport read');
+      return {
+        id: match.id,
+        status: match.status,
+        sport: String(sport.code).toUpperCase().replace(/-/g, '_'),
+        friendly: !match.competition_id,
+      };
+    },
+
     getStream: id => single('read', streams().select(STREAM_ROW_COLUMNS).eq('id', id).maybeSingle()),
 
-    findActiveStream: matchId => single('active read',
-      streams().select(STREAM_ROW_COLUMNS).eq('match_id', matchId).in('status', ACTIVE_STREAM_STATUSES).maybeSingle()),
+    findActiveStream: (matchId, sport = 'CRICKET') => single('active read',
+      streams().select(STREAM_ROW_COLUMNS).eq(matchColumnFor(sport), matchId).in('status', ACTIVE_STREAM_STATUSES).maybeSingle()),
 
-    isModerationBlocked: async matchId => Boolean(await single('moderation read',
-      streams().select('id').eq('match_id', matchId).eq('end_reason', 'ADMIN').is('moderation_cleared_at', null).maybeSingle())),
+    isModerationBlocked: async (matchId, sport = 'CRICKET') => Boolean(await single('moderation read',
+      streams().select('id').eq(matchColumnFor(sport), matchId).eq('end_reason', 'ADMIN').is('moderation_cleared_at', null).maybeSingle())),
 
     findStreamByInputId: inputId => single('input read',
       streams().select(STREAM_ROW_COLUMNS).eq('provider', 'CLOUDFLARE').eq('provider_input_id', inputId).maybeSingle()),
@@ -46,8 +64,13 @@ export function createStreamStore(client) {
       return [...byId.values()].slice(0, limit);
     },
 
-    /** Account whose minutes a new stream on this match uses (tournament owner or friendly creator). */
-    getBillingOwner: matchId => single('billing owner', client.rpc('get_stream_billing_owner', { p_match_id: matchId })),
+    /**
+     * Account whose minutes a new stream on this match uses: cricket tournament
+     * owner or friendly creator; sport competition owner or friendly creator.
+     */
+    getBillingOwner: (matchId, sport = 'CRICKET') => single('billing owner', sport === 'CRICKET'
+      ? client.rpc('get_stream_billing_owner', { p_match_id: matchId })
+      : client.rpc('get_stream_billing_owner_for_sport', { p_ssm_id: matchId })),
 
     /** Minutes allowance row for the billing account (get_stream_usage). */
     async getUsage(billingOwnerId) {
@@ -107,8 +130,11 @@ export function createUserAuth({ url, publicKey, createClient }) {
       if (error && (error.status ?? 0) >= 500) throw new StoreError('auth');
       return error ? null : data?.user?.id ?? null;
     },
-    async canStream(token, matchId) {
-      const { data, error } = await clientFor(token).rpc('can_stream_cricket_match', { p_match_id: matchId });
+    /** Scorer or organiser of the match: can_stream_cricket_match, or can_stream_sport_match for racquet sports. */
+    async canStream(token, matchId, sport = 'CRICKET') {
+      const { data, error } = sport === 'CRICKET'
+        ? await clientFor(token).rpc('can_stream_cricket_match', { p_match_id: matchId })
+        : await clientFor(token).rpc('can_stream_sport_match', { p_ssm_id: matchId });
       if (error) throw new StoreError('permission');
       return data === true;
     },

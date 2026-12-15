@@ -210,6 +210,33 @@ describe('publisher state machine: failures and profile changes', () => {
     expect(run([...toLive, { type: 'PROFILE_CHANGED', profileId: 'DATA_SAVER' }]).profileId).toBe('DATA_SAVER');
     expect(run([{ type: 'PROFILE_CHANGED', profileId: 'DATA_SAVER' }]).profileId).toBe('STANDARD');
   });
+
+  it('keeps Smooth 60 fps as the streamer choice before going live', () => {
+    const ready = run([...toReady, { type: 'SELECT_PROFILE', profileId: 'SMOOTH_60' }]);
+    expect(ready.profileId).toBe('SMOOTH_60');
+    const live = run([{ type: 'GO_LIVE', at: 0 }, { type: 'CONNECTED', at: 1_000 }], ready);
+    expect(live.phase).toBe('LIVE');
+    expect(live.profileId).toBe('SMOOTH_60');
+    // Retrying after a failure keeps the streamer's choice.
+    const retried = run([{ type: 'FAIL', error: 'x', at: 2_000 }, { type: 'RESET' }], live);
+    expect(retried.profileId).toBe('SMOOTH_60');
+  });
+
+  it('records the step-down from Smooth 60 fps to Standard', () => {
+    const live = run(toLive, createPublisherState('SMOOTH_60'));
+    expect(run([{ type: 'PROFILE_CHANGED', profileId: 'STANDARD' }], live).profileId).toBe('STANDARD');
+  });
+
+  it('never switches to Smooth 60 fps automatically', () => {
+    const live = run(toLive);
+    expect(run([{ type: 'PROFILE_CHANGED', profileId: 'SMOOTH_60' }], live).profileId).toBe('STANDARD');
+    const reconnecting = run([{ type: 'CONNECTION_LOST', at: 2_000, willRetry: true }, { type: 'PROFILE_CHANGED', profileId: 'SMOOTH_60' }], live);
+    expect(reconnecting.profileId).toBe('STANDARD');
+  });
+
+  it('does not let the streamer change profile once on air', () => {
+    expect(run([...toLive, { type: 'SELECT_PROFILE', profileId: 'SMOOTH_60' }]).profileId).toBe('STANDARD');
+  });
 });
 
 function STREAM_GRACE_SECONDS(): number {

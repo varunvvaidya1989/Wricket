@@ -1,8 +1,13 @@
+export type StreamSport = 'CRICKET' | 'BADMINTON' | 'TENNIS' | 'PADEL' | 'TABLE_TENNIS' | 'PICKLEBALL';
+
 /** Server-side match_streams row (snake_case, includes server-only columns). */
 export interface StreamRow {
   id: string;
-  match_id: string;
-  sport: 'CRICKET';
+  /** Cricket match; null for racquet-sport streams. */
+  match_id: string | null;
+  /** Racquet-sport match (public.sport_scoring_matches); null for cricket. */
+  sport_scoring_match_id?: string | null;
+  sport: StreamSport;
   status: 'CREATED' | 'LIVE' | 'RECONNECTING' | 'ENDED' | 'FAILED';
   visibility: 'PUBLIC' | 'TOURNAMENT' | 'FOLLOWERS';
   playback_url: string | null;
@@ -31,13 +36,24 @@ export interface UsageRow {
   period_ends_at: string;
 }
 
+/** A racquet-sport match as stream-create needs it. */
+export interface SportMatch {
+  id: string;
+  status: string;
+  sport: string;
+  /** No competition: streamed to its creator and players only. */
+  friendly: boolean;
+}
+
 export interface StreamStore {
   getMatch(matchId: string): Promise<{ id: string; status: string } | null>;
+  getSportMatch(matchId: string): Promise<SportMatch | null>;
   getStream(id: string): Promise<StreamRow | null>;
-  findActiveStream(matchId: string): Promise<StreamRow | null>;
-  isModerationBlocked(matchId: string): Promise<boolean>;
+  /** sport defaults to CRICKET (match_id); other sports look up sport_scoring_match_id. */
+  findActiveStream(matchId: string, sport?: StreamSport): Promise<StreamRow | null>;
+  isModerationBlocked(matchId: string, sport?: StreamSport): Promise<boolean>;
   findStreamByInputId(inputId: string): Promise<StreamRow | null>;
-  getBillingOwner(matchId: string): Promise<string | null>;
+  getBillingOwner(matchId: string, sport?: StreamSport): Promise<string | null>;
   getUsage(billingOwnerId: string): Promise<UsageRow>;
   countCreatedSince(userId: string, sinceIso: string): Promise<number>;
   listOverBudgetStreamIds(limit: number): Promise<string[]>;
@@ -56,12 +72,12 @@ export interface SweepCutoffs {
 
 export interface UserAuth {
   getUserId(token: string): Promise<string | null>;
-  canStream(token: string, matchId: string): Promise<boolean>;
+  canStream(token: string, matchId: string, sport?: StreamSport): Promise<boolean>;
   canViewStream(token: string, streamId: string): Promise<boolean>;
   isPlatformAdmin(token: string): Promise<boolean>;
 }
 
-export interface StreamIds { streamId: string; matchId: string; requireSignedURLs?: boolean }
+export interface StreamIds { streamId: string; matchId: string; requireSignedURLs?: boolean; /** Absent for cricket. */ sport?: StreamSport }
 
 export interface CloudflareStream {
   playbackUrl(uidOrToken: string): string;

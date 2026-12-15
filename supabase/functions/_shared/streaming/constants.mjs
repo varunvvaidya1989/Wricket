@@ -4,6 +4,15 @@
 export const STREAM_STATUSES = Object.freeze(['CREATED', 'LIVE', 'RECONNECTING', 'ENDED', 'FAILED']);
 export const ACTIVE_STREAM_STATUSES = Object.freeze(['CREATED', 'LIVE', 'RECONNECTING']);
 export const STREAM_VISIBILITIES = Object.freeze(['PUBLIC', 'TOURNAMENT', 'FOLLOWERS']);
+/** Contract StreamSport: every sport match_streams accepts. */
+export const STREAM_SPORTS = Object.freeze(['CRICKET', 'BADMINTON', 'TENNIS', 'PADEL', 'TABLE_TENNIS', 'PICKLEBALL']);
+/** Contract STREAMING_SPORTS: sports stream-create lets go live. Add a sport here to launch it. */
+export const STREAMING_SPORTS = Object.freeze(['CRICKET', 'BADMINTON']);
+
+/** CRICKET streams link to public.matches; the racquet sports to public.sport_scoring_matches. */
+export function matchColumnFor(sport) {
+  return sport === 'CRICKET' ? 'match_id' : 'sport_scoring_match_id';
+}
 export const STREAM_END_REASONS = Object.freeze(['USER', 'ADMIN', 'ALLOWANCE', 'EXPIRED', 'PROVIDER']);
 export const STREAM_LIMITS = Object.freeze({
   maxDurationMinutes: 360,
@@ -50,5 +59,5 @@ export const MAX_WEBHOOK_BYTES = 65536;
 
 /** Server-side row columns. Never send provider_input_id, created_by or the other server-only columns to clients. */
 export const STREAM_ROW_COLUMNS =
-  'id, match_id, sport, status, visibility, playback_url, replay_url, recording_id, provider_input_id, created_by, billing_owner_id, '
+  'id, match_id, sport_scoring_match_id, sport, status, visibility, playback_url, replay_url, recording_id, provider_input_id, created_by, billing_owner_id, '
   + 'started_at, ended_at, created_at, status_changed_at, end_reason, end_note, ended_by, last_error_code, last_error_at';

@@ -15,6 +15,7 @@ const STATUS_BY_CODE = Object.freeze({
   PROVIDER_UNAVAILABLE: 503,
   MINUTES_BUDGET_EXCEEDED: 429,
   RATE_LIMITED: 429,
+  SPORT_NOT_AVAILABLE: 400,
 });
 
 export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -66,9 +67,25 @@ export function exceedsMaxDuration(row, now) {
   return now.getTime() - Date.parse(row.started_at) > STREAM_LIMITS.maxDurationMinutes * 60_000;
 }
 
-/** Ids and signing requirement sent with every live input create/update (a PUT must not drop requireSignedURLs). */
+/** The match in its own sport: match_id for cricket, sport_scoring_match_id for racquet sports. */
+export function streamMatchId(row) {
+  return row.match_id ?? row.sport_scoring_match_id;
+}
+
+/** The row's sport; rows from before racquet sports have no other value than CRICKET. */
+export function streamSport(row) {
+  return row.sport ?? 'CRICKET';
+}
+
+/**
+ * Ids and signing requirement sent with every live input create/update (a PUT
+ * must not drop requireSignedURLs). Cricket ids are unchanged; other sports
+ * add their sport so the provider meta names the right match.
+ */
 export function inputIds(row) {
-  return { streamId: row.id, matchId: row.match_id, requireSignedURLs: requiresSignedPlayback(row.visibility) };
+  const ids = { streamId: row.id, matchId: streamMatchId(row), requireSignedURLs: requiresSignedPlayback(row.visibility) };
+  const sport = streamSport(row);
+  return sport === 'CRICKET' ? ids : { ...ids, sport };
 }
 
 /** get_stream_usage row -> contract StreamUsage. */
@@ -90,7 +107,7 @@ export function isPastGrace(usage) {
 export function toMatchStream(row) {
   return {
     id: row.id,
-    matchId: row.match_id,
+    matchId: streamMatchId(row),
     sport: row.sport,
     status: row.status,
     visibility: row.visibility,

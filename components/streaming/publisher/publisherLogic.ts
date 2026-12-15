@@ -1,6 +1,6 @@
-import type { StreamErrorCode, StreamVisibility } from '@/lib/streaming/contract';
+import { streamVisibilitiesFor, type QualityProfileId, type StreamErrorCode, type StreamSport, type StreamVisibility } from '@/lib/streaming/contract';
 import type { AllowanceStatus, PublisherEndReason, PublisherRejection } from '@/lib/streaming/publisherState';
-import type { HeatLevel } from '@/lib/streaming/qualitySelection';
+import type { HeatLevel, NetworkKind } from '@/lib/streaming/qualitySelection';
 
 import type { PublisherEvent } from './types';
 
@@ -49,6 +49,18 @@ export function mapConnectionEvent(event: NativeConnectionEvent): PublisherEvent
   }
 }
 
+/**
+ * The network a connection event names, if any. The library reports
+ * "network-changed(wifi)" / "network-changed(cellular)" when the phone's
+ * default network switches under a live stream. Only the network kind is
+ * read from the message; nothing else of it is kept.
+ */
+export function mapNetworkChange(message: string | undefined): Exclude<NetworkKind, 'UNKNOWN'> | undefined {
+  const match = /network-changed\((wifi|cellular)\)/i.exec(message ?? '');
+  if (!match) return undefined;
+  return match[1].toLowerCase() === 'wifi' ? 'WIFI' : 'CELLULAR';
+}
+
 export type NativeThermalStatus = 'none' | 'light' | 'moderate' | 'severe' | 'critical' | 'emergency' | 'shutdown';
 
 export function mapThermal(status: NativeThermalStatus): HeatLevel {
@@ -72,6 +84,99 @@ export function visibilityOptions(isTournamentMatch: boolean): VisibilityOption[
   ];
   return isTournamentMatch ? options : options.filter(option => option.value !== 'TOURNAMENT');
 }
+
+/** Whether a racquet-sport match belongs to a competition, and whether that competition is public. */
+export interface SportMatchAudience {
+  /** No competition: a standalone match between its players. */
+  friendly: boolean;
+  /** The competition's visibility is PUBLIC (false for friendlies, or when it could not be read). */
+  competitionPublic: boolean;
+}
+
+/**
+ * Racquet-sport default audience: never public by default (junior players and
+ * consent, as for cricket tournament matches). A public competition may choose
+ * PUBLIC explicitly. Always one of streamVisibilitiesFor.
+ */
+export function defaultSportVisibility(sport: StreamSport, audience: SportMatchAudience): StreamVisibility {
+  const allowed = streamVisibilitiesFor(sport, { friendly: audience.friendly });
+  const preferred: StreamVisibility = 'TOURNAMENT';
+  return allowed.includes(preferred) ? preferred : allowed[0];
+}
+
+/** Audience choices for a racquet-sport match, in the order of streamVisibilitiesFor. */
+export function sportVisibilityOptions(sport: StreamSport, audience: SportMatchAudience): VisibilityOption[] {
+  return streamVisibilitiesFor(sport, { friendly: audience.friendly }).map((value): VisibilityOption => {
+    if (value === 'PUBLIC') {
+      return {
+        value,
+        title: 'Public',
+        detail: audience.competitionPublic ? 'Anyone on SportStage; also signed-out guests once the competition is published' : 'Anyone on SportStage who can see this match',
+      };
+    }
+    if (value === 'TOURNAMENT') {
+      return audience.friendly
+        ? { value, title: 'Match players', detail: 'The players in this match and the person who set it up' }
+        : { value, title: 'Competition members', detail: 'Players, squads, officials and organisers in this competition' };
+    }
+    return { value, title: 'Followers', detail: 'People who follow these players' };
+  });
+}
+
+/** Setup copy that differs by sport. Cricket keeps its original wording. */
+export interface GoLiveCopy {
+  intro: string;
+  consentDetail: string;
+}
+
+export function goLiveCopy(sport: StreamSport): GoLiveCopy {
+  if (sport === 'CRICKET') {
+    return {
+      intro: 'Point this phone at the ground. SportStage viewers see the video with the live score on top. Use a second phone for scoring.',
+      consentDetail: "Players may include minors. Only stream with the organiser's and participants' agreement.",
+    };
+  }
+  return {
+    intro: 'Point this phone at the court. SportStage viewers see the video with the live score on top. Use a second phone for scoring.',
+    consentDetail: "Players may include minors. Only stream with the organiser's, the venue's and the players' agreement, and keep other courts and bystanders out of the shot.",
+  };
+}
+
+/**
+ * Where "back" goes from the Go live screen when there is no history: the
+ * sport's score screen for racquet sports (app/<sport>/match/[id]/score).
+ * Undefined for cricket, whose screen keeps its original navigation.
+ */
+export function goLiveBackPath(sport: StreamSport, matchId: string): string | undefined {
+  if (sport === 'CRICKET') return undefined;
+  return `/${sport.toLowerCase().replace(/_/g, '-')}/match/${encodeURIComponent(matchId)}/score`;
+}
+
+/** Filming tips per sport; none for cricket (its setup screen is unchanged). */
+export function framingTips(sport: StreamSport): string[] {
+  if (sport === 'CRICKET') return [];
+  const court = sport === 'BADMINTON' ? 'Whole court in frame, plus about 2 m above the net for high clears.' : 'Whole court in frame.';
+  return [
+    'Landscape, on a tripod or mount. Handheld video is hard to watch for a whole match.',
+    'Raised 2–3 m, behind one baseline and centred.',
+    court,
+    'No digital zoom and no close-ups of players. Keep the shot on this one court.',
+    'Indoor halls often have weak mobile signal: use the venue Wi-Fi if you can.',
+  ];
+}
+
+/** One-line description under each quality choice. */
+export function qualityDetail(id: QualityProfileId): string {
+  switch (id) {
+    case 'SMOOTH_60': return 'Wi-Fi only. Smoother fast rallies; needs about 6 Mbps upload and good light.';
+    case 'STANDARD': return 'Good 4G or Wi-Fi';
+    case 'DATA_SAVER': return 'Weak upload or limited data';
+    case 'EMERGENCY': return 'Very poor network';
+  }
+}
+
+/** Shown while Smooth 60 fps is selected. */
+export const SMOOTH_60_NOTE = '60 fps warms the phone faster and uploads about 4 Mbps. If the phone gets warm, the connection struggles or it leaves Wi-Fi, the stream switches to Standard 720p.';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 

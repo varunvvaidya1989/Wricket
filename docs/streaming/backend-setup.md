@@ -233,6 +233,12 @@ Supabase Realtime, checked against supabase.com/docs on 2026-12-14 ([Broadcast](
 - Joining is authorised by SELECT on `realtime.messages`, using `realtime.topic()`. Sending is authorised by INSERT.
 - Realtime checks a join by inserting a probe as admin and reading it back as the user ([source](https://github.com/supabase/realtime/blob/main/lib/realtime/tenants/authorization.ex)). The tests mimic this.
 
+## Racquet sports (badminton v1)
+
+Migration `20261216090000_streaming_racquet_sports.sql`: a stream links to exactly one of `match_id` (cricket) or `sport_scoring_match_id` (racquet sports). New functions: `app_private.can_stream_sport_match` (public wrapper for signed-in users), `app_private.can_view_sport_match_stream` (read policy branch; guests only for PUBLIC streams of PUBLIC published competitions), `public.get_stream_billing_owner_for_sport` (service_role only; competition owner, or the creator of a friendly). FOLLOWERS is refused for racquet rows by a check constraint. `stream-create` accepts `sport`; only sports in `STREAMING_SPORTS` (`_shared/streaming/constants.mjs`, mirrors the contract) may go live, others get `SPORT_NOT_AVAILABLE`.
+
+**Deploy order:** apply the migration first, then redeploy all seven `stream-*` functions, then ship flag-on app builds.
+
 ## Not confirmed / known limitations
 
 - **Signed tokens for live inputs.** The docs describe `sub` as the video uid and say that live input playback uses the input's `requireSignedURLs`. They don't show a token with `sub` = live input uid. We sign the input uid for `kind: 'live'` and the recording uid for `replay`. Check this in Phase 0 with a real non-public stream. If Cloudflare wants the active video uid instead, `stream-playback` would need to look it up (`GET /live_inputs/{uid}/videos`, once per stream, cacheable).

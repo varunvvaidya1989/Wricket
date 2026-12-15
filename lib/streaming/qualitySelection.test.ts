@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
-import { QUALITY_PROFILES } from './contract';
+import { QUALITY_PROFILES, type QualityProfileId } from './contract';
 import {
+  PROFILE_ORDER,
   QUALITY_RULES,
+  allowedProfile,
   connectionHealth,
   createQualityMonitor,
   lowerProfile,
@@ -10,8 +12,10 @@ import {
   observeDrop,
   observeConnected,
   observeHeat,
+  observeNetwork,
   requiredUploadBps,
   selectInitialProfile,
+  selectableProfiles,
 } from './qualitySelection';
 
 describe('initial profile from a measured upload rate', () => {
@@ -142,5 +146,97 @@ describe('connection health', () => {
     expect(connectionHealth('DATA_SAVER', min / 2 - 1)).toBe('POOR');
     expect(connectionHealth('DATA_SAVER', undefined)).toBe('FAIR');
     expect(connectionHealth('DATA_SAVER', 10_000_000, true)).toBe('POOR');
+  });
+});
+
+describe('Smooth 60 fps (racquet sports, opt-in, Wi-Fi only)', () => {
+  it('is never chosen automatically, whatever the upload', () => {
+    expect(PROFILE_ORDER).not.toContain('SMOOTH_60');
+    for (const upload of [undefined, 0, 1_000_000, 10_000_000, 1_000_000_000]) {
+      expect(selectInitialProfile(upload)).not.toBe('SMOOTH_60');
+    }
+    expect(selectInitialProfile(1_000_000_000)).toBe('STANDARD');
+  });
+
+  it('is offered only for racquet sports on Wi-Fi', () => {
+    expect(selectableProfiles('BADMINTON', 'WIFI')).toEqual(['SMOOTH_60', 'STANDARD', 'DATA_SAVER', 'EMERGENCY']);
+    expect(selectableProfiles('BADMINTON', 'CELLULAR')).toEqual(['STANDARD', 'DATA_SAVER', 'EMERGENCY']);
+    expect(selectableProfiles('BADMINTON', 'UNKNOWN')).toEqual(['STANDARD', 'DATA_SAVER', 'EMERGENCY']);
+  });
+
+  it('leaves cricket profiles unchanged on any network', () => {
+    for (const network of ['WIFI', 'CELLULAR', 'UNKNOWN'] as const) {
+      expect(selectableProfiles('CRICKET', network)).toEqual(['STANDARD', 'DATA_SAVER', 'EMERGENCY']);
+      expect(allowedProfile('CRICKET', network, 'SMOOTH_60')).toBe('STANDARD');
+    }
+  });
+
+  it('falls back to Standard when the choice is no longer allowed', () => {
+    expect(allowedProfile('BADMINTON', 'WIFI', 'SMOOTH_60')).toBe('SMOOTH_60');
+    expect(allowedProfile('BADMINTON', 'CELLULAR', 'SMOOTH_60')).toBe('STANDARD');
+    expect(allowedProfile('BADMINTON', 'UNKNOWN', 'SMOOTH_60')).toBe('STANDARD');
+    expect(allowedProfile('BADMINTON', 'CELLULAR', 'DATA_SAVER')).toBe('DATA_SAVER');
+  });
+
+  it('steps down to Standard, never to anything above it', () => {
+    expect(lowerProfile('SMOOTH_60')).toBe('STANDARD');
+    expect(lowerProfile('STANDARD')).toBe('DATA_SAVER');
+  });
+
+  it('steps down to Standard after repeated drops', () => {
+    const decision = observeDrop(observeDrop(createQualityMonitor('SMOOTH_60'), 0).state, 1_000);
+    expect(decision.stepDownTo).toBe('STANDARD');
+  });
+
+  it('steps down to Standard on sustained low bitrate', () => {
+    const min = QUALITY_PROFILES.SMOOTH_60.minVideoBitrate;
+    const first = observeBitrate(createQualityMonitor('SMOOTH_60'), min - 1, 0);
+    const decision = observeBitrate(first.state, min - 1, QUALITY_RULES.lowBitrateMs);
+    expect(decision.stepDownTo).toBe('STANDARD');
+  });
+
+  it('steps down to Standard once the phone is warm (other profiles wait for hot)', () => {
+    expect(observeHeat(createQualityMonitor('SMOOTH_60'), 'NORMAL', 0).stepDownTo).toBeUndefined();
+    expect(observeHeat(createQualityMonitor('SMOOTH_60'), 'WARM', 0).stepDownTo).toBe('STANDARD');
+    expect(observeHeat(createQualityMonitor('SMOOTH_60'), 'HOT', 0).stepDownTo).toBe('STANDARD');
+    expect(observeHeat(createQualityMonitor('STANDARD'), 'WARM', 0).stepDownTo).toBeUndefined();
+  });
+
+  it('steps down to Standard when the phone moves to mobile data', () => {
+    const decision = observeNetwork(createQualityMonitor('SMOOTH_60'), 'CELLULAR', 0);
+    expect(decision.stepDownTo).toBe('STANDARD');
+    expect(decision.state).toEqual({ profileId: 'STANDARD', drops: [], lastStepDownAt: 0, switching: true });
+    // Even straight after another step-down: mobile data cannot carry 60 fps.
+    const cooling = { ...createQualityMonitor('SMOOTH_60'), lastStepDownAt: 0 };
+    expect(observeNetwork(cooling, 'CELLULAR', 1).stepDownTo).toBe('STANDARD');
+  });
+
+  it('ignores network changes for other profiles and for Wi-Fi', () => {
+    for (const id of ['STANDARD', 'DATA_SAVER', 'EMERGENCY'] as QualityProfileId[]) {
+      const state = createQualityMonitor(id);
+      expect(observeNetwork(state, 'CELLULAR', 0).state).toBe(state);
+    }
+    const smooth = createQualityMonitor('SMOOTH_60');
+    expect(observeNetwork(smooth, 'WIFI', 0).state).toBe(smooth);
+    expect(observeNetwork(smooth, 'UNKNOWN', 0).state).toBe(smooth);
+  });
+
+  it('never steps back up to Smooth 60 fps', () => {
+    let state = observeNetwork(createQualityMonitor('SMOOTH_60'), 'CELLULAR', 0).state;
+    state = observeConnected(state);
+    for (let at = 1_000; at < 600_000; at += 1_000) {
+      const decision = observeBitrate(state, 50_000_000, at);
+      expect(decision.stepDownTo).toBeUndefined();
+      state = observeNetwork(decision.state, 'WIFI', at).state;
+    }
+    expect(state.profileId).toBe('STANDARD');
+  });
+});
+
+describe('SMOOTH_60 on iOS (lead integration)', () => {
+  it('is never offered on iOS until the device test passes', () => {
+    expect(selectableProfiles('BADMINTON', 'WIFI', 'ios')).not.toContain('SMOOTH_60');
+    expect(selectableProfiles('BADMINTON', 'WIFI', 'android')).toContain('SMOOTH_60');
+    expect(allowedProfile('BADMINTON', 'WIFI', 'SMOOTH_60', 'ios')).toBe('STANDARD');
   });
 });

@@ -1,4 +1,4 @@
-import type { StreamReportInput, StreamReportReason } from '@/lib/streaming/contract';
+import type { StreamReportInput, StreamReportReason, StreamSport } from '@/lib/streaming/contract';
 
 /** Viewer-facing choices for reporting a stream, in display order. */
 export const STREAM_REPORT_REASONS: readonly { reason: StreamReportReason; label: string; detail: string }[] = [
@@ -8,6 +8,17 @@ export const STREAM_REPORT_REASONS: readonly { reason: StreamReportReason; label
   { reason: 'COPYRIGHT', label: 'Copyright', detail: 'Uses video or music the streamer does not own' },
   { reason: 'OTHER', label: 'Something else', detail: 'Tell us what is wrong below' },
 ];
+
+/**
+ * Reasons offered for a stream of this sport. Racquet-sport streams say "Not
+ * this match" (NOT_THIS_MATCH) instead of "Not cricket"; cricket is unchanged.
+ */
+export function streamReportReasonsFor(sport: StreamSport): typeof STREAM_REPORT_REASONS {
+  if (sport === 'CRICKET') return STREAM_REPORT_REASONS;
+  return STREAM_REPORT_REASONS.map(item => item.reason === 'NOT_CRICKET'
+    ? { reason: 'NOT_THIS_MATCH' as const, label: 'Not this match', detail: 'The video shows a different match or no match' }
+    : item);
+}
 
 /** stream_reports.details is cut to this length by streamApi.report. */
 export const STREAM_REPORT_DETAILS_MAX = 500;

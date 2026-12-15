@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useNavigation, usePreventRemove } from '@react-navigation/native';
-import { useRouter } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { StatusBar } from 'expo-status-bar';
@@ -12,7 +12,7 @@ import { Card } from '@/components/wricket/ui/Card';
 import { DesignIcon } from '@/components/wricket/ui/DesignIcon';
 import { Text } from '@/components/wricket/ui/Text';
 import { WricketHeader } from '@/components/wricket/ui/WricketHeader';
-import { QUALITY_PROFILES, type MatchStream, type QualityProfileId, type StreamVisibility } from '@/lib/streaming/contract';
+import { QUALITY_PROFILES, type MatchStream, type QualityProfileId, type StreamSport, type StreamVisibility } from '@/lib/streaming/contract';
 import {
   PUBLISHER_TIMING,
   allowanceStatus,
@@ -30,15 +30,18 @@ import {
   type PublisherEndReason,
 } from '@/lib/streaming/publisherState';
 import {
-  PROFILE_ORDER,
+  allowedProfile,
   connectionHealth,
   createQualityMonitor,
   observeBitrate,
   observeConnected,
   observeDrop,
   observeHeat,
+  observeNetwork,
   selectInitialProfile,
+  selectableProfiles,
   type HeatLevel,
+  type NetworkKind,
   type QualityDecision,
 } from '@/lib/streaming/qualitySelection';
 import { StreamApiError, streamApi } from '@/lib/streaming/streamApi';
@@ -48,19 +51,30 @@ import { colors } from '@/lib/wricket/presentation/design';
 import { Publisher, publisherSupported, requestPublisherPermissions } from './Publisher';
 import { PublisherUnavailable } from './PublisherUnavailable';
 import {
+  SMOOTH_60_NOTE,
   allowanceLabel,
   allowanceWarning,
+  defaultSportVisibility,
   defaultVisibility,
   describeStreamFailure,
   endedCopy,
   failureTitle,
   formatBitrate,
   formatClock,
+  framingTips,
+  goLiveBackPath,
+  goLiveCopy,
+  qualityDetail,
+  sportVisibilityOptions,
   visibilityOptions,
+  type VisibilityOption,
 } from './publisherLogic';
+import { loadSportMatchAudience } from './sportMatchAudience';
 import type { PublisherEvent, PublisherHandle, PublisherPermissions } from './types';
+import { RacquetScoreBug } from '@/components/streaming/RacquetScoreBug';
 import { StreamScoreBug } from '@/components/streaming/StreamScoreBug';
 import { useLiveScoreSnapshot } from '@/components/streaming/useLiveScoreSnapshot';
+import { useRacquetScoreSnapshot } from '@/lib/streaming/useRacquetScoreSnapshot';
 
 const KEEP_AWAKE_TAG = 'sportstage-live-stream';
 const HEALTH = {
@@ -71,14 +85,14 @@ const HEALTH = {
 
 const END_FAILED_MESSAGE = 'This phone has stopped streaming, but SportStage could not mark the stream as ended, so viewers may still see it as live. Check your connection and tap End stream to try again.';
 
-function confirmAction(title: string, message: string, confirmLabel: string, onConfirm: () => void, cancelLabel = 'Keep streaming') {
+function confirmAction(title: string, message: string, confirmLabel: string, onConfirm: () => void, cancelLabel = 'Keep streaming', destructive = true) {
   if (Platform.OS === 'web') {
     if (globalThis.confirm(`${title}\n\n${message}`)) onConfirm();
     return;
   }
   Alert.alert(title, message, [
     { text: cancelLabel, style: 'cancel' },
-    { text: confirmLabel, style: 'destructive', onPress: onConfirm },
+    { text: confirmLabel, style: destructive ? 'destructive' : 'default', onPress: onConfirm },
   ]);
 }
 
@@ -93,24 +107,34 @@ function streamFailure(error: unknown, periodEndsAt: string | undefined) {
 /**
  * "Go live" production flow for the streaming phone (plan §8): audience,
  * consent, pre-live checks, preview, live controls and the ended summary.
- * The caller has already checked isLiveVideoEnabled().
+ * The caller has already checked isLiveVideoEnabled() and, for racquet
+ * sports, isStreamingSport(sport). `matchId` is the match in its own sport:
+ * public.matches for CRICKET, public.sport_scoring_matches otherwise.
  */
-export function GoLiveScreen({ matchId }: { matchId: string }) {
+export function GoLiveScreen({ matchId, sport = 'CRICKET' }: { matchId: string; sport?: StreamSport }) {
   if (!publisherSupported) {
+    const backPath = goLiveBackPath(sport, matchId);
     return <SafeAreaView style={styles.page} edges={['top', 'left', 'right']}>
-      <WricketHeader title="Go live" backTo="/wricket" />
+      <WricketHeader title="Go live" backTo={(backPath ?? '/wricket') as Href} />
       <View style={styles.padded}><PublisherUnavailable /></View>
     </SafeAreaView>;
   }
-  return <GoLiveFlow matchId={matchId} />;
+  return <GoLiveFlow matchId={matchId} sport={sport} />;
 }
 
-function GoLiveFlow({ matchId }: { matchId: string }) {
+function GoLiveFlow({ matchId, sport }: { matchId: string; sport: StreamSport }) {
   const router = useRouter();
   const navigation = useNavigation();
+  const cricket = sport === 'CRICKET';
+  const backPath = goLiveBackPath(sport, matchId);
+  const copy = goLiveCopy(sport);
+  const tips = framingTips(sport);
   const [state, dispatch] = useReducer(publisherReducer, undefined, () => createPublisherState(selectInitialProfile()));
-  const [tournamentMatch, setTournamentMatch] = useState<boolean>();
+  const [audienceOptions, setAudienceOptions] = useState<VisibilityOption[]>();
   const [visibility, setVisibility] = useState<StreamVisibility>('TOURNAMENT');
+  // Wi-Fi as far as this phone knows: confirmed by the streamer before going
+  // live (no pre-live network API), corrected by the publisher's network events.
+  const [network, setNetwork] = useState<NetworkKind>('UNKNOWN');
   const [consent, setConsent] = useState(false);
   const [permissions, setPermissions] = useState<PublisherPermissions>();
   const [muted, setMuted] = useState(false);
@@ -131,18 +155,41 @@ function GoLiveFlow({ matchId }: { matchId: string }) {
 
   useEffect(() => { stateRef.current = state; }, [state]);
   // Scored on another phone; shown over the camera so the streamer sees what viewers see.
-  const score = useLiveScoreSnapshot(matchId);
+  const score = useLiveScoreSnapshot(cricket ? matchId : undefined);
+  const racquetScore = useRacquetScoreSnapshot(cricket ? undefined : matchId, sport).score;
+  const hasScore = Boolean(cricket ? score : racquetScore);
 
-  // Audience default: tournament members for tournament matches, otherwise public.
   useEffect(() => {
     let active = true;
-    void getMatch(matchId).then(match => {
-      if (!active) return;
-      setTournamentMatch(Boolean(match?.tournamentId));
-      setVisibility(defaultVisibility(match?.tournamentId));
-    }).catch(() => { if (active) setTournamentMatch(true); });
+    if (cricket) {
+      // Audience default: tournament members for tournament matches, otherwise public.
+      void getMatch(matchId).then(match => {
+        if (!active) return;
+        setAudienceOptions(visibilityOptions(Boolean(match?.tournamentId)));
+        setVisibility(defaultVisibility(match?.tournamentId));
+      }).catch(() => { if (active) setAudienceOptions(visibilityOptions(true)); });
+    } else {
+      // Racquet sports: public competition → PUBLIC, private competition → TOURNAMENT,
+      // friendly → TOURNAMENT only. Unreadable match: the narrowest choice.
+      void loadSportMatchAudience(matchId).then(audience => {
+        if (!active) return;
+        setAudienceOptions(sportVisibilityOptions(sport, audience));
+        setVisibility(defaultSportVisibility(sport, audience));
+      }).catch(() => {
+        if (!active) return;
+        const fallback = { friendly: true, competitionPublic: false };
+        setAudienceOptions(sportVisibilityOptions(sport, fallback));
+        setVisibility(defaultSportVisibility(sport, fallback));
+      });
+    }
     return () => { active = false; };
-  }, [matchId]);
+  }, [cricket, matchId, sport]);
+
+  // Leave the screen: back in history, else the sport's score screen (cricket: back as before).
+  const leave = useCallback(() => {
+    if (backPath && !router.canGoBack()) router.replace(backPath as Href);
+    else router.back();
+  }, [backPath, router]);
 
   // Landscape + keep awake from preview until the stream has ended.
   const production = needsProductionMode(state);
@@ -241,7 +288,7 @@ function GoLiveFlow({ matchId }: { matchId: string }) {
     };
     let unsubscribe: () => void = () => undefined;
     try {
-      unsubscribe = streamApi.subscribeToMatch(matchId, check);
+      unsubscribe = streamApi.subscribeToMatch(matchId, check, sport);
     } catch {
       // Realtime unavailable: the poll below still notices.
     }
@@ -252,7 +299,7 @@ function GoLiveFlow({ matchId }: { matchId: string }) {
       clearInterval(timer);
       unsubscribe();
     };
-  }, [followedStreamId, matchId]);
+  }, [followedStreamId, matchId, sport]);
 
   // Leaving the screen while on air ends the stream (after confirmation).
   usePreventRemove(isStreamActive(state), ({ data }) => {
@@ -286,6 +333,13 @@ function GoLiveFlow({ matchId }: { matchId: string }) {
     setNotice(`Switched to ${profile.label} to keep the stream going.`);
   }, []);
 
+  // A stale Smooth 60 choice (phone left Wi-Fi) falls back to Standard before going live.
+  useEffect(() => {
+    if (!['IDLE', 'CHECKING', 'READY'].includes(state.phase)) return;
+    const allowed = allowedProfile(sport, network, state.profileId, Platform.OS);
+    if (allowed !== state.profileId) dispatch({ type: 'SELECT_PROFILE', profileId: allowed });
+  }, [network, sport, state.phase, state.profileId]);
+
   const onPublisherEvent = useCallback((event: PublisherEvent) => {
     const at = Date.now();
     const onAir = stateRef.current.phase === 'LIVE';
@@ -305,6 +359,10 @@ function GoLiveFlow({ matchId }: { matchId: string }) {
       case 'heat':
         setHeat(event.level);
         if (isStreamActive(stateRef.current)) applyDecision(observeHeat(quality.current, event.level, at));
+        return;
+      case 'network':
+        setNetwork(event.kind);
+        if (isStreamActive(stateRef.current)) applyDecision(observeNetwork(quality.current, event.kind, at));
         return;
       case 'error':
         dispatch({ type: 'FAIL', error: event.message, at });
@@ -330,7 +388,8 @@ function GoLiveFlow({ matchId }: { matchId: string }) {
     setNotice(undefined);
     quality.current = createQualityMonitor(state.profileId);
     try {
-      const { stream: created, usage } = await streamApi.create({ matchId, visibility });
+      // Cricket requests stay exactly as before (the server defaults sport to CRICKET).
+      const { stream: created, usage } = await streamApi.create(cricket ? { matchId, visibility } : { matchId, visibility, sport });
       stream.current = created;
       serverClosed.current = false;
       setStreamOpen(true);
@@ -361,8 +420,28 @@ function GoLiveFlow({ matchId }: { matchId: string }) {
     setMuted(!muted);
   };
 
+  // Racquet sports also list Smooth 60 fps: opt-in, and only once the streamer confirms Wi-Fi.
+  const qualityChoices = selectableProfiles(sport, network === 'CELLULAR' ? 'CELLULAR' : 'WIFI', Platform.OS);
+  const chooseProfile = (id: QualityProfileId) => {
+    if (id !== 'SMOOTH_60' || network === 'WIFI') {
+      dispatch({ type: 'SELECT_PROFILE', profileId: id });
+      return;
+    }
+    confirmAction(
+      'Use Smooth 60 fps?',
+      `Only use it on Wi-Fi. ${SMOOTH_60_NOTE}`,
+      'On Wi-Fi, use it',
+      () => {
+        setNetwork('WIFI');
+        dispatch({ type: 'SELECT_PROFILE', profileId: 'SMOOTH_60' });
+      },
+      'Not on Wi-Fi',
+      false,
+    );
+  };
+
   if (state.phase === 'ENDED') {
-    return <EndedSummary seconds={liveElapsedSeconds(state, now)} reason={state.endReason} periodEndsAt={state.usage?.periodEndsAt} profileId={state.profileId} endError={endError} streamOpen={streamOpen} onRetryEnd={retryEnd} onDone={() => router.back()} />;
+    return <EndedSummary seconds={liveElapsedSeconds(state, now)} reason={state.endReason} periodEndsAt={state.usage?.periodEndsAt} profileId={state.profileId} endError={endError} streamOpen={streamOpen} onRetryEnd={retryEnd} onDone={leave} />;
   }
 
   const allowance = allowanceStatus(state, now);
@@ -374,7 +453,8 @@ function GoLiveFlow({ matchId }: { matchId: string }) {
     return <View style={styles.production}>
       <StatusBar hidden />
       <Publisher ref={publisher} profile={QUALITY_PROFILES[state.profileId]} onEvent={onPublisherEvent} style={StyleSheet.absoluteFill} />
-      {score ? <StreamScoreBug snapshot={score} /> : null}
+      {cricket && score ? <StreamScoreBug snapshot={score} /> : null}
+      {!cricket && racquetScore ? <View style={styles.racquetBug} pointerEvents="none"><RacquetScoreBug score={racquetScore} /></View> : null}
       <SafeAreaView style={styles.overlay} edges={['top', 'bottom', 'left', 'right']} pointerEvents="box-none">
         <View style={styles.topBar} pointerEvents="box-none">
           {live ? <View style={styles.liveBadge}><Text variant="overline" style={{ color: '#fff' }}>LIVE</Text><Text variant="mono" style={{ color: '#fff' }}>{formatClock(liveElapsedSeconds(state, now))}</Text></View>
@@ -392,9 +472,9 @@ function GoLiveFlow({ matchId }: { matchId: string }) {
         {notice ? <Banner tone="gold" text={notice} /> : null}
         {Platform.OS === 'ios' && live ? <Banner tone="muted" text="Keep SportStage open. iPhone stops streaming when the app is in the background." /> : null}
         <View style={{ flex: 1 }} pointerEvents="none" />
-        <View style={[styles.controls, score ? styles.controlsAboveScore : null]}>
+        <View style={[styles.controls, hasScore ? (cricket ? styles.controlsAboveScore : styles.controlsAboveRacquetScore) : null]}>
           {state.phase === 'READY' ? <>
-            <Button title="Cancel" variant="secondary" onPress={() => router.back()} />
+            <Button title="Cancel" variant="secondary" onPress={leave} />
             <Button title="Go live" onPress={() => void goLive()} />
           </> : live ? <>
             <RoundButton label={muted ? 'Unmute microphone' : 'Mute microphone'} text={muted ? 'Unmute' : 'Mute'} active={muted} onPress={toggleMute} />
@@ -409,12 +489,12 @@ function GoLiveFlow({ matchId }: { matchId: string }) {
   const wasLive = state.phase === 'FAILED' && state.liveSince !== undefined;
   const checking = state.phase === 'CHECKING';
   return <SafeAreaView style={styles.page} edges={['top', 'left', 'right']}>
-    <WricketHeader title="Go live" onBack={() => router.back()} />
+    {cricket ? <WricketHeader title="Go live" onBack={() => router.back()} /> : <WricketHeader title="Go live" backTo={backPath as Href} onBack={leave} />}
     <ScrollView contentContainerStyle={styles.setup}>
       <View>
         <Text variant="overline" tone="muted">LIVE VIDEO</Text>
         <Text variant="h1" style={{ marginTop: 8 }}>Stream this match.</Text>
-        <Text tone="muted" style={{ marginTop: 8 }}>Point this phone at the ground. SportStage viewers see the video with the live score on top. Use a second phone for scoring.</Text>
+        <Text tone="muted" style={{ marginTop: 8 }}>{copy.intro}</Text>
       </View>
 
       {state.phase === 'FAILED' ? <Card style={styles.dangerCard}>
@@ -428,12 +508,17 @@ function GoLiveFlow({ matchId }: { matchId: string }) {
       </Card> : null}
 
       <Section title="Who can watch">
-        {tournamentMatch === undefined ? <Text tone="muted">Loading match…</Text>
-          : visibilityOptions(tournamentMatch).map(option => <Choice key={option.value} title={option.title} detail={option.detail} selected={visibility === option.value} onPress={() => setVisibility(option.value)} />)}
+        {audienceOptions === undefined ? <Text tone="muted">Loading match…</Text>
+          : audienceOptions.map(option => <Choice key={option.value} title={option.title} detail={option.detail} selected={visibility === option.value} onPress={() => setVisibility(option.value)} />)}
       </Section>
 
+      {tips.length ? <Section title="Set up the camera">
+        {tips.map(tip => <Check key={tip} title={tip} />)}
+      </Section> : null}
+
       <Section title="Quality">
-        {PROFILE_ORDER.map(id => <Choice key={id} title={QUALITY_PROFILES[id].label} detail={id === 'STANDARD' ? 'Good 4G or Wi-Fi' : id === 'DATA_SAVER' ? 'Weak upload or limited data' : 'Very poor network'} selected={state.profileId === id} onPress={() => dispatch({ type: 'SELECT_PROFILE', profileId: id })} />)}
+        {qualityChoices.map(id => <Choice key={id} title={QUALITY_PROFILES[id].label} detail={qualityDetail(id)} selected={state.profileId === id} onPress={() => chooseProfile(id)} />)}
+        {state.profileId === 'SMOOTH_60' ? <Text variant="caption" style={{ color: colors.gold }}>{SMOOTH_60_NOTE}</Text> : null}
         <Text variant="caption" tone="muted">If the connection struggles, quality steps down automatically. It never steps back up during a stream.</Text>
       </Section>
 
@@ -450,11 +535,11 @@ function GoLiveFlow({ matchId }: { matchId: string }) {
         <View style={[styles.box, consent && styles.boxOn]}>{consent ? <DesignIcon name="check" size={14} color={colors.accentInk} /> : null}</View>
         <View style={{ flex: 1 }}>
           <Text variant="bodyStrong">I have permission to stream the people in this match</Text>
-          <Text variant="caption" tone="muted" style={{ marginTop: 4 }}>Players may include minors. Only stream with the organiser&apos;s and participants&apos; agreement.</Text>
+          <Text variant="caption" tone="muted" style={{ marginTop: 4 }}>{copy.consentDetail}</Text>
         </View>
       </Pressable>
 
-      <Button title={checking ? 'Checking…' : 'Continue to preview'} loading={checking} disabled={!consent || checking || tournamentMatch === undefined || state.phase === 'FAILED'} onPress={() => void runChecks()} fullWidth />
+      <Button title={checking ? 'Checking…' : 'Continue to preview'} loading={checking} disabled={!consent || checking || audienceOptions === undefined || state.phase === 'FAILED'} onPress={() => void runChecks()} fullWidth />
     </ScrollView>
   </SafeAreaView>;
 }
@@ -491,11 +576,11 @@ function Choice({ title, detail, selected, onPress }: { title: string; detail: s
   </Pressable>;
 }
 
-function Check({ ok, title, detail }: { ok?: boolean; title: string; detail: string }) {
+function Check({ ok, title, detail }: { ok?: boolean; title: string; detail?: string }) {
   const color = ok === undefined ? colors.textMuted : ok ? colors.accent : colors.danger;
   return <View style={styles.check}>
     <DesignIcon name={ok === false ? 'close' : ok ? 'check' : 'info'} size={16} color={color} />
-    <View style={{ flex: 1 }}><Text variant="bodyStrong">{title}</Text><Text variant="caption" tone="muted">{detail}</Text></View>
+    <View style={{ flex: 1 }}><Text variant="bodyStrong">{title}</Text>{detail ? <Text variant="caption" tone="muted">{detail}</Text> : null}</View>
   </View>;
 }
 
@@ -538,6 +623,8 @@ const styles = StyleSheet.create({
   banner: { alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, backgroundColor: 'rgba(11,16,14,0.8)', maxWidth: 520 },
   controls: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 10 },
   controlsAboveScore: { marginBottom: 44 },
+  controlsAboveRacquetScore: { marginBottom: 72 },
+  racquetBug: { position: 'absolute', left: 12, right: 12, bottom: 12, alignItems: 'flex-start' },
   round: { minWidth: 64, height: 48, paddingHorizontal: 14, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(11,16,14,0.8)', borderWidth: 1, borderColor: colors.borderStrong },
   roundOn: { backgroundColor: colors.accent, borderColor: colors.accent },
 });

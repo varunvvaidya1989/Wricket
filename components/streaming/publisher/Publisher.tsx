@@ -10,7 +10,7 @@ import {
 
 import type { QualityProfile } from '@/lib/streaming/contract';
 
-import { joinIngestUrl, mapConnectionEvent, mapThermal } from './publisherLogic';
+import { joinIngestUrl, mapConnectionEvent, mapNetworkChange, mapThermal } from './publisherLogic';
 import type { PublisherEvent, PublisherHandle, PublisherPermissions, PublisherProps } from './types';
 
 /**
@@ -66,7 +66,10 @@ export function Publisher({ ref, profile, onEvent, notificationText, style }: Pu
       }
       instance.startPreview(facing.current, initialProfile.width, initialProfile.height);
       instance.setAutoReconnect(NATIVE_RECONNECT_ATTEMPTS, NATIVE_RECONNECT_BACKOFF_MS);
-      instance.setOnConnectionEvent(event => {
+      instance.setOnConnectionEvent((event, message) => {
+        // Only the network kind is read from the message: it can echo the ingest URL.
+        const network = mapNetworkChange(message);
+        if (network) emit({ type: 'network', kind: network });
         const mapped = mapConnectionEvent(event);
         if (mapped) emit(mapped);
       });

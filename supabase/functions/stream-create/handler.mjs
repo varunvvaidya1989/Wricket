@@ -1,5 +1,5 @@
-import { FINISHED_MATCH_STATUSES, STREAM_LIMITS, STREAM_VISIBILITIES } from '../_shared/streaming/constants.mjs';
-import { UUID_PATTERN, budgetExceeded, fail, inputIds, json, toMatchStream, toUsage } from '../_shared/streaming/http.mjs';
+import { FINISHED_MATCH_STATUSES, STREAMING_SPORTS, STREAM_LIMITS, STREAM_VISIBILITIES } from '../_shared/streaming/constants.mjs';
+import { UUID_PATTERN, budgetExceeded, fail, inputIds, json, streamMatchId, streamSport, toMatchStream, toUsage } from '../_shared/streaming/http.mjs';
 import { createUserFunction } from '../_shared/streaming/userFunction.mjs';
 
 /**
@@ -12,30 +12,51 @@ import { createUserFunction } from '../_shared/streaming/userFunction.mjs';
  * STREAM_LIMITS.createsPerUserPerHour streams in the last hour;
  * MINUTES_BUDGET_EXCEEDED (with usage) when the paying account has no minutes
  * left this month. The response carries that account's usage.
+ *
+ * `sport` defaults to CRICKET (older apps send none) and must be in
+ * STREAMING_SPORTS, else SPORT_NOT_AVAILABLE. Racquet sports link the row to
+ * public.sport_scoring_matches: no FOLLOWERS audience, and a friendly (no
+ * competition) streams to its players only (TOURNAMENT).
  */
 export function createStreamCreateHandler(deps) {
   return createUserFunction('stream-create', deps, async ({ body, token, userId, now }) => {
     const { matchId, visibility } = body;
+    const sport = body.sport === undefined ? 'CRICKET' : body.sport;
     if (typeof matchId !== 'string' || !UUID_PATTERN.test(matchId)) {
       return fail('INVALID_REQUEST', 'A valid matchId is required.');
     }
     if (!STREAM_VISIBILITIES.includes(visibility)) {
       return fail('INVALID_REQUEST', 'visibility must be PUBLIC, TOURNAMENT or FOLLOWERS.');
     }
-    if (!(await deps.auth.canStream(token, matchId))) {
+    if (typeof sport !== 'string') return fail('INVALID_REQUEST', 'sport must be a sport code.');
+    if (!STREAMING_SPORTS.includes(sport)) {
+      return fail('SPORT_NOT_AVAILABLE', 'Live video is not available for this sport yet.');
+    }
+    const cricket = sport === 'CRICKET';
+    if (!cricket && visibility === 'FOLLOWERS') {
+      return fail('INVALID_REQUEST', 'Followers-only live video is not available for this sport. Choose public or players and organisers.');
+    }
+    // Permission before any lookup, so a match's existence never leaks.
+    if (!(await deps.auth.canStream(token, matchId, sport))) {
       return fail('FORBIDDEN', 'Only the match scorer or a tournament organiser can stream this match.');
     }
-    const match = await deps.store.getMatch(matchId);
+    const match = cricket ? await deps.store.getMatch(matchId) : await deps.store.getSportMatch(matchId);
     if (!match) return fail('NOT_FOUND', 'Match not found.');
+    if (!cricket && match.sport !== sport) {
+      return fail('INVALID_REQUEST', 'This match belongs to a different sport.');
+    }
     if (FINISHED_MATCH_STATUSES.includes(match.status)) {
       return fail('INVALID_REQUEST', 'This match has finished and cannot be streamed.');
     }
+    if (!cricket && match.friendly && visibility === 'PUBLIC') {
+      return fail('INVALID_REQUEST', 'A friendly match can only be streamed to its players. Choose players and organisers.');
+    }
 
-    let stream = await deps.store.findActiveStream(matchId);
+    let stream = await deps.store.findActiveStream(matchId, sport);
     if (stream) return respond(deps, stream, now);
-    if (await deps.store.isModerationBlocked(matchId)) return moderationBlocked();
+    if (await deps.store.isModerationBlocked(matchId, sport)) return moderationBlocked();
 
-    const billingOwnerId = await deps.store.getBillingOwner(matchId);
+    const billingOwnerId = await deps.store.getBillingOwner(matchId, sport);
     if (!billingOwnerId) return noBillingOwner();
     const hourAgo = new Date(now.getTime() - 3_600_000).toISOString();
     if (await deps.store.countCreatedSince(userId, hourAgo) >= STREAM_LIMITS.createsPerUserPerHour) {
@@ -45,12 +66,13 @@ export function createStreamCreateHandler(deps) {
     if (usage.remainingMinutes <= 0) return budgetExceeded(usage);
 
     stream = await deps.store.insertStream({
-      match_id: matchId, sport: 'CRICKET', created_by: userId, provider: 'CLOUDFLARE', status: 'CREATED', visibility,
+      ...(cricket ? { match_id: matchId } : { sport_scoring_match_id: matchId }),
+      sport, created_by: userId, provider: 'CLOUDFLARE', status: 'CREATED', visibility,
     });
     // A concurrent create or takedown may have claimed the match's stream slot.
     if (!stream) {
-      stream = await deps.store.findActiveStream(matchId);
-      if (!stream && await deps.store.isModerationBlocked(matchId)) return moderationBlocked();
+      stream = await deps.store.findActiveStream(matchId, sport);
+      if (!stream && await deps.store.isModerationBlocked(matchId, sport)) return moderationBlocked();
     }
     if (!stream) throw new Error('Stream row unavailable');
     if (!stream.provider_input_id) stream = await provision(deps, stream, now);
@@ -69,7 +91,7 @@ function moderationBlocked() {
 
 async function respond(deps, stream, now) {
   const current = stream.provider_input_id ? stream : await provision(deps, stream, now);
-  const billingOwnerId = current.billing_owner_id ?? await deps.store.getBillingOwner(current.match_id);
+  const billingOwnerId = current.billing_owner_id ?? await deps.store.getBillingOwner(streamMatchId(current), streamSport(current));
   if (!billingOwnerId) return noBillingOwner();
   return json(200, { stream: toMatchStream(current), usage: toUsage(await deps.store.getUsage(billingOwnerId)) });
 }

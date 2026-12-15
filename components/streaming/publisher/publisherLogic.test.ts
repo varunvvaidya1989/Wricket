@@ -20,8 +20,16 @@ import {
   mapConnectionEvent,
   mapThermal,
   visibilityOptions,
+  defaultSportVisibility,
+  framingTips,
+  goLiveBackPath,
+  goLiveCopy,
+  mapNetworkChange,
+  qualityDetail,
+  sportVisibilityOptions,
   type NativeConnectionEvent,
 } from './publisherLogic';
+import { streamVisibilitiesFor } from '@/lib/streaming/contract';
 
 describe('ingest URL', () => {
   it('joins the RTMPS URL and key with exactly one slash', () => {
@@ -150,5 +158,74 @@ describe('spend control copy', () => {
     expect(endedCopy('ADMIN_ENDED', undefined, now)).toMatchObject({ overline: 'STOPPED BY SPORTSTAGE' });
     expect(endedCopy('ORGANISER_ENDED', undefined, now)).toMatchObject({ overline: 'ENDED BY THE ORGANISER' });
     expect(endedCopy('SERVER_ENDED', undefined, now).detail).toContain('time limit');
+  });
+});
+
+describe('racquet-sport audience', () => {
+  const publicCompetition = { friendly: false, competitionPublic: true };
+  const privateCompetition = { friendly: false, competitionPublic: false };
+  const friendly = { friendly: true, competitionPublic: false };
+
+  it('never defaults to Public: members of the competition or the players', () => {
+    expect(defaultSportVisibility('BADMINTON', publicCompetition)).toBe('TOURNAMENT');
+    expect(defaultSportVisibility('BADMINTON', privateCompetition)).toBe('TOURNAMENT');
+    expect(defaultSportVisibility('BADMINTON', friendly)).toBe('TOURNAMENT');
+    // A friendly can never be public, whatever the flags say.
+    expect(defaultSportVisibility('BADMINTON', { friendly: true, competitionPublic: true })).toBe('TOURNAMENT');
+  });
+
+  it('offers exactly the contract visibilities, never Followers', () => {
+    for (const audience of [publicCompetition, privateCompetition, friendly]) {
+      const values = sportVisibilityOptions('BADMINTON', audience).map(option => option.value);
+      expect(values).toEqual(streamVisibilitiesFor('BADMINTON', { friendly: audience.friendly }));
+      expect(values).not.toContain('FOLLOWERS');
+      expect(values).toContain(defaultSportVisibility('BADMINTON', audience));
+    }
+    expect(sportVisibilityOptions('BADMINTON', friendly).map(option => option.value)).toEqual(['TOURNAMENT']);
+  });
+
+  it('uses sport-neutral labels', () => {
+    expect(sportVisibilityOptions('BADMINTON', friendly)[0].title).toBe('Match players');
+    expect(sportVisibilityOptions('BADMINTON', privateCompetition).find(option => option.value === 'TOURNAMENT')?.title).toBe('Competition members');
+    expect(sportVisibilityOptions('BADMINTON', publicCompetition)[0].detail).toMatch(/signed-out guests/);
+    expect(sportVisibilityOptions('BADMINTON', privateCompetition)[0].detail).not.toMatch(/signed-out guests/);
+  });
+});
+
+describe('sport copy and navigation', () => {
+  it('keeps cricket wording and adds court wording for racquet sports', () => {
+    expect(goLiveCopy('CRICKET').intro).toMatch(/^Point this phone at the ground\./);
+    expect(goLiveCopy('BADMINTON').intro).toMatch(/^Point this phone at the court\./);
+    expect(goLiveCopy('BADMINTON').intro).not.toMatch(/ground|wicket|cricket/i);
+  });
+
+  it('gives badminton framing tips and none for cricket', () => {
+    expect(framingTips('CRICKET')).toEqual([]);
+    const tips = framingTips('BADMINTON').join(' ');
+    for (const phrase of [/Landscape/, /tripod/, /2–3 m/, /behind one baseline/, /Whole court/, /No digital zoom/]) expect(tips).toMatch(phrase);
+  });
+
+  it('goes back to the sport score screen', () => {
+    expect(goLiveBackPath('CRICKET', 'abc')).toBeUndefined();
+    expect(goLiveBackPath('BADMINTON', '7b0c5c9e-1d2f-4a51-9a3b-0f1e2d3c4b5a')).toBe('/badminton/match/7b0c5c9e-1d2f-4a51-9a3b-0f1e2d3c4b5a/score');
+    expect(goLiveBackPath('TABLE_TENNIS', 'x')).toBe('/table-tennis/match/x/score');
+  });
+
+  it('keeps the cricket quality descriptions', () => {
+    expect(qualityDetail('STANDARD')).toBe('Good 4G or Wi-Fi');
+    expect(qualityDetail('DATA_SAVER')).toBe('Weak upload or limited data');
+    expect(qualityDetail('EMERGENCY')).toBe('Very poor network');
+    expect(qualityDetail('SMOOTH_60')).toMatch(/Wi-Fi only/);
+  });
+});
+
+describe('network changes reported by the publisher', () => {
+  it('reads only the network kind', () => {
+    expect(mapNetworkChange('network-changed(wifi)')).toBe('WIFI');
+    expect(mapNetworkChange('network-changed(cellular)')).toBe('CELLULAR');
+    expect(mapNetworkChange('network-lost: network-changed(Cellular)')).toBe('CELLULAR');
+    for (const message of [undefined, '', 'connection-lost', 'network-lost', 'stopStream', 'rtmps://host/live/key']) {
+      expect(mapNetworkChange(message)).toBeUndefined();
+    }
   });
 });

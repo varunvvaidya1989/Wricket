@@ -8,12 +8,14 @@ import { useAuth } from '@/components/providers/AuthProvider';
 import { SportIcon } from '@/components/sports/SportIcon';
 import { MatchLauncher } from './MatchLauncher';
 import { SportLiveActivityBadge } from '@/components/sports/platform/SportLiveActivityBadge';
+import { LiveVideoBadge } from '@/components/streaming/LiveVideoBadge';
 import { SportAvatarButton } from '@/components/sports/scoring/SportProfileDrawer';
 import { TournamentLogo } from '@/components/wricket/tournament/TournamentLogo';
 import { Screen } from '@/components/ui/Screen';
 import { SportStageLoader } from '@/components/ui/SportStageLoader';
 import { Text } from '@/components/ui/Text';
 import { resolveMatchFeedAccess } from '@/lib/sports/platform/matchFeedAccess';
+import { useLiveVideoMatchIds } from '@/lib/streaming/useMatchStream';
 import { appendLiveSnapshots } from '@/lib/sports/platform/livePagination';
 import { RELEASED_SPORTSTAGE_SPORTS, sportStageContent } from '@/lib/sports/platform/sportLiveContent';
 import {
@@ -97,6 +99,20 @@ export function SportStageLiveScreen({ following = false }: { following?: boolea
   const generalItems = liveItems.filter((item) => !isAuthenticated || !followedKeys.has(snapshotKey(item)));
   const filteredGeneral = filterBySport(sortBySportActivity(generalItems, liveCounts), selectedSport);
   const filteredUpcoming = sortUpcoming(filterBySport(upcomingItems, selectedSport)).slice(0, UPCOMING_LIMIT);
+  // Live video badges: one query per streaming sport for the listed ids (cricket
+  // ids are public.matches, badminton ids are sport_scoring_matches). Both hooks do
+  // nothing unless live video is enabled.
+  const cricketIds = useMemo(() => liveVideoCandidateIds([...followedItems, ...liveItems], 'CRICKET'), [followedItems, liveItems]);
+  const badmintonIds = useMemo(() => liveVideoCandidateIds([...followedItems, ...liveItems], 'BADMINTON'), [followedItems, liveItems]);
+  const cricketVideo = useLiveVideoMatchIds(cricketIds, 'CRICKET');
+  const badmintonVideo = useLiveVideoMatchIds(badmintonIds, 'BADMINTON');
+  const videoFor = (snapshot: SportPublicLiveSnapshot): LiveVideoAction | undefined => {
+    if (snapshot.sportCode === 'CRICKET') return cricketVideo.has(snapshot.scoringMatchId) ? 'badge' : undefined;
+    if (snapshot.sportCode !== 'BADMINTON' || !badmintonVideo.has(snapshot.scoringMatchId)) return undefined;
+    // Guests watch on the public badminton watch page; signed-in viewers get the player on the live feed.
+    return isAuthenticated ? 'badge' : 'watch';
+  };
+  const openWatch = (snapshot: SportPublicLiveSnapshot) => router.push(`/badminton/match/${encodeURIComponent(snapshot.scoringMatchId)}/watch` as Href);
   const firstName = profileFirstName(auth.profile?.displayName, auth.session?.user.email);
 
   const openDetails = (snapshot: SportPublicLiveSnapshot) => {
@@ -189,7 +205,7 @@ export function SportStageLiveScreen({ following = false }: { following?: boolea
         <View style={styles.sectionBlock}>
           <SectionHeading label="YOUR SPORTS" />
           {loading && !followedItems.length && !followedUpcomingItems.length && !cricketTournamentInsights.length ? <LoadingLine /> : filteredFollowed.length || filteredFollowedUpcoming.length || visibleCricketInsights.length ? (<>
-            {filteredFollowed.length ? <LiveMatchRail items={filteredFollowed} authenticated onOpen={openDetails} onOpenCompetition={snapshot => snapshot.competitionId ? openCompetition(snapshot.sportCode, snapshot.competitionId) : undefined} keyPrefix="followed" /> : null}
+            {filteredFollowed.length ? <LiveMatchRail items={filteredFollowed} authenticated videoFor={videoFor} onWatch={openWatch} onOpen={openDetails} onOpenCompetition={snapshot => snapshot.competitionId ? openCompetition(snapshot.sportCode, snapshot.competitionId) : undefined} keyPrefix="followed" /> : null}
             {filteredFollowedUpcoming.length ? <View style={styles.followedUpcoming}>
               <Text style={styles.insightLabel}>NEXT FROM YOUR FOLLOWS</Text>
               <View style={styles.upcomingList}>{filteredFollowedUpcoming.slice(0, 3).map(item => <UpcomingCard key={`followed:${item.discoveryId}`} item={item} onOpen={() => openCompetition(item.sportCode, item.competitionId)} />)}</View>
@@ -206,7 +222,7 @@ export function SportStageLiveScreen({ following = false }: { following?: boolea
       {filteredGeneral.length || liveHasMore ? (
         <View style={styles.sectionBlock}>
           <SectionHeading label={isAuthenticated ? 'LIVE ACROSS SPORTSTAGE' : 'LIVE NOW'} />
-          {filteredGeneral.length ? <LiveMatchRail items={filteredGeneral} authenticated={isAuthenticated} onOpen={openDetails} onOpenCompetition={snapshot => snapshot.competitionId ? openCompetition(snapshot.sportCode, snapshot.competitionId) : undefined} keyPrefix="general" /> : (
+          {filteredGeneral.length ? <LiveMatchRail items={filteredGeneral} authenticated={isAuthenticated} videoFor={videoFor} onWatch={openWatch} onOpen={openDetails} onOpenCompetition={snapshot => snapshot.competitionId ? openCompetition(snapshot.sportCode, snapshot.competitionId) : undefined} keyPrefix="general" /> : (
             <Text style={styles.paginationHint}>No {selectedSport ? sportStageContent(selectedSport).name.toLowerCase() : 'additional'} match in this page. Check the next page for more.</Text>
           )}
           {liveHasMore ? <Pressable accessibilityRole="button" accessibilityLabel="Load more live matches" disabled={loadingMoreLive} onPress={() => void loadMoreLive()} style={({ pressed }) => [styles.loadMoreLive, pressed && styles.pressed, loadingMoreLive && styles.loadMoreDisabled]}>
@@ -302,18 +318,27 @@ function SportStrip({ counts, selected, onSelect }: {
   );
 }
 
-function LiveMatchRail({ items, authenticated, onOpen, onOpenCompetition, keyPrefix }: {
+type LiveVideoAction = 'badge' | 'watch';
+
+/** Ids of one sport in the live lists, for the live video badge query. */
+function liveVideoCandidateIds(items: readonly SportPublicLiveSnapshot[], sportCode: string): string[] {
+  return items.filter(item => item.sportCode === sportCode).map(item => item.scoringMatchId);
+}
+
+function LiveMatchRail({ items, authenticated, videoFor, onWatch, onOpen, onOpenCompetition, keyPrefix }: {
   items: readonly SportPublicLiveSnapshot[];
   authenticated: boolean;
+  videoFor: (snapshot: SportPublicLiveSnapshot) => LiveVideoAction | undefined;
+  onWatch: (snapshot: SportPublicLiveSnapshot) => void;
   onOpen: (snapshot: SportPublicLiveSnapshot) => void;
   onOpenCompetition: (snapshot: SportPublicLiveSnapshot) => void;
   keyPrefix: string;
 }) {
   const { width } = useWindowDimensions();
-  if (items.length === 1) return <View style={styles.cardList}><MatchCard snapshot={items[0]} authenticated={authenticated} onOpen={() => onOpen(items[0])} onOpenCompetition={items[0].competitionId ? () => onOpenCompetition(items[0]) : undefined} /></View>;
+  if (items.length === 1) return <View style={styles.cardList}><MatchCard snapshot={items[0]} authenticated={authenticated} video={videoFor(items[0])} onWatch={() => onWatch(items[0])} onOpen={() => onOpen(items[0])} onOpenCompetition={items[0].competitionId ? () => onOpenCompetition(items[0]) : undefined} /></View>;
   const cardWidth = Math.min(420, Math.max(280, width - spacing.lg * 2 - 24));
   return <ScrollView horizontal showsHorizontalScrollIndicator={false} snapToInterval={cardWidth + spacing.md} decelerationRate="fast" contentContainerStyle={styles.liveRail}>
-    {items.map(snapshot => <View key={`${keyPrefix}:${snapshotKey(snapshot)}`} style={{ width: cardWidth }}><MatchCard snapshot={snapshot} authenticated={authenticated} onOpen={() => onOpen(snapshot)} onOpenCompetition={snapshot.competitionId ? () => onOpenCompetition(snapshot) : undefined} /></View>)}
+    {items.map(snapshot => <View key={`${keyPrefix}:${snapshotKey(snapshot)}`} style={{ width: cardWidth }}><MatchCard snapshot={snapshot} authenticated={authenticated} video={videoFor(snapshot)} onWatch={() => onWatch(snapshot)} onOpen={() => onOpen(snapshot)} onOpenCompetition={snapshot.competitionId ? () => onOpenCompetition(snapshot) : undefined} /></View>)}
   </ScrollView>;
 }
 
@@ -336,8 +361,8 @@ function TournamentInsightRail({ items, onOpen }: {
   </View>;
 }
 
-function MatchCard({ snapshot, authenticated, onOpen, onOpenCompetition }: {
-  snapshot: SportPublicLiveSnapshot; authenticated: boolean; onOpen: () => void; onOpenCompetition?: () => void;
+function MatchCard({ snapshot, authenticated, video, onWatch, onOpen, onOpenCompetition }: {
+  snapshot: SportPublicLiveSnapshot; authenticated: boolean; video?: LiveVideoAction; onWatch: () => void; onOpen: () => void; onOpenCompetition?: () => void;
 }) {
   const content = sportStageContent(snapshot.sportCode);
   return (
@@ -351,6 +376,7 @@ function MatchCard({ snapshot, authenticated, onOpen, onOpenCompetition }: {
           </View>
           <LiveStatus />
         </View>
+        {video ? <LiveVideoBadge style={styles.matchVideoBadge} /> : null}
         <View style={styles.matchScore}>
           <View style={styles.teamLine}><Text style={styles.teamName}>{snapshot.participantA}</Text></View>
           <View style={styles.versusLine}><Text style={styles.versusText}>VS</Text></View>
@@ -363,6 +389,7 @@ function MatchCard({ snapshot, authenticated, onOpen, onOpenCompetition }: {
       </Pressable>
       <View style={styles.matchActions}>
         {onOpenCompetition ? <Pressable accessibilityRole="button" accessibilityLabel={`Open ${snapshot.competitionName}`} onPress={onOpenCompetition} style={({ pressed }) => [styles.matchAction, pressed && styles.pressed]}><MaterialCommunityIcons name="trophy-outline" size={14} color={colors.gold} /><Text style={styles.competitionAction}>TOURNAMENT</Text></Pressable> : null}
+        {video === 'watch' ? <Pressable accessibilityRole="button" accessibilityLabel={`Watch live video of ${snapshot.participantA} versus ${snapshot.participantB}`} onPress={onWatch} style={({ pressed }) => [styles.matchAction, styles.feedAction, pressed && styles.pressed]}><MaterialCommunityIcons name="play" size={14} color={colors.accent} /><Text style={styles.openScorecard}>WATCH</Text></Pressable> : null}
         <Pressable accessibilityRole="button" accessibilityLabel={authenticated ? `Open live feed for ${snapshot.participantA} versus ${snapshot.participantB}` : `Sign in for ${content.guestDetailLabel}`} onPress={onOpen} style={({ pressed }) => [styles.matchAction, styles.feedAction, pressed && styles.pressed]}>{!authenticated ? <MaterialCommunityIcons name="lock-outline" size={14} color={colors.textMuted} /> : null}<Text style={styles.openScorecard}>{authenticated ? 'LIVE FEED \u2192' : 'SIGN IN \u2192'}</Text></Pressable>
       </View>
     </View>
@@ -592,6 +619,7 @@ const styles = StyleSheet.create({
   matchActions: { minHeight: 44, borderTopWidth: 1, borderTopColor: colors.border, flexDirection: 'row' },
   matchAction: { flex: 1, minHeight: 44, paddingHorizontal: spacing.sm, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
   feedAction: { borderLeftWidth: 1, borderLeftColor: colors.border },
+  matchVideoBadge: { marginLeft: 13, marginTop: spacing.sm },
   competitionAction: { color: colors.gold, fontFamily: 'IBMPlexMono_600SemiBold', fontSize: 12 },
   openScorecard: { color: colors.accent, fontFamily: 'IBMPlexMono_600SemiBold', fontSize: 12 },
   upcomingList: { marginHorizontal: spacing.lg, borderRadius: 14, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, overflow: 'hidden' },

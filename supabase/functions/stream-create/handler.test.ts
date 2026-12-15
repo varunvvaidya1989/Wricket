@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { BILLING_OWNER, MATCH, NOW, STREAM_KEY, USER, deps, fakeAuth, fakeCloudflare, fakeStore, post, read, streamRow, usageRow } from '../_shared/streaming/testing';
+import {
+  BILLING_OWNER, FRIENDLY_SPORT_MATCH, MATCH, NOW, SPORT_BILLING_OWNER, SPORT_MATCH, STREAM_KEY, USER, deps, fakeAuth, fakeCloudflare, fakeStore, post, read,
+  sportStreamRow, streamRow, usageRow,
+} from '../_shared/streaming/testing';
 import { createStreamCreateHandler } from './handler.mjs';
 
 const request = (body: unknown = { matchId: MATCH, visibility: 'TOURNAMENT' }, options?: Parameters<typeof post>[1]) => post(body, options);
@@ -193,5 +196,135 @@ describe('stream-create', () => {
     expect(JSON.stringify(res.body)).toContain('no owner');
     expect(d.store.insertStream).not.toHaveBeenCalled();
     expect(d.cloudflare.createLiveInput).not.toHaveBeenCalled();
+  });
+});
+
+describe('stream-create for racquet sports', () => {
+  const sportRequest = (body: Record<string, unknown> = {}) =>
+    post({ matchId: SPORT_MATCH, visibility: 'PUBLIC', sport: 'BADMINTON', ...body });
+
+  it('treats a request without sport exactly as cricket (older apps)', async () => {
+    const d = deps();
+    const result = await read(await createStreamCreateHandler(d)(request({ matchId: MATCH, visibility: 'FOLLOWERS' })));
+    expect(result).toMatchObject({ status: 200, body: { stream: { matchId: MATCH, sport: 'CRICKET', visibility: 'FOLLOWERS' } } });
+    expect(d.auth.canStream).toHaveBeenCalledWith('user-jwt', MATCH, 'CRICKET');
+    expect(d.store.getMatch).toHaveBeenCalledWith(MATCH);
+    expect(d.store.getSportMatch).not.toHaveBeenCalled();
+    expect(d.store.getBillingOwner).toHaveBeenCalledWith(MATCH, 'CRICKET');
+    const inserted = d.store.insertStream.mock.calls[0][0];
+    expect(inserted).toEqual({ match_id: MATCH, sport: 'CRICKET', created_by: USER, provider: 'CLOUDFLARE', status: 'CREATED', visibility: 'FOLLOWERS' });
+    expect(d.cloudflare.createLiveInput).toHaveBeenCalledWith({ streamId: expect.any(String), matchId: MATCH, requireSignedURLs: true });
+  });
+
+  it('accepts an explicit CRICKET sport', async () => {
+    const result = await read(await createStreamCreateHandler(deps())(request({ matchId: MATCH, visibility: 'PUBLIC', sport: 'CRICKET' })));
+    expect(result).toMatchObject({ status: 200, body: { stream: { matchId: MATCH, sport: 'CRICKET' } } });
+  });
+
+  it('refuses sports that cannot go live yet with SPORT_NOT_AVAILABLE', async () => {
+    for (const sport of ['TENNIS', 'TABLE_TENNIS', 'PICKLEBALL', 'PADEL', 'FOOTBALL', 'badminton']) {
+      const d = deps();
+      expect(await read(await createStreamCreateHandler(d)(sportRequest({ sport })))).toMatchObject({ status: 400, body: { code: 'SPORT_NOT_AVAILABLE' } });
+      expect(d.auth.canStream).not.toHaveBeenCalled();
+    }
+    for (const sport of [null, 7, ['BADMINTON']]) {
+      expect(await read(await createStreamCreateHandler(deps())(sportRequest({ sport })))).toMatchObject({ status: 400, body: { code: 'INVALID_REQUEST' } });
+    }
+  });
+
+  it('creates a badminton stream linked to the sport match, billed to its owner', async () => {
+    const d = deps();
+    const result = await read(await createStreamCreateHandler(d)(sportRequest()));
+    expect(result).toMatchObject({ status: 200, body: { stream: { matchId: SPORT_MATCH, sport: 'BADMINTON', status: 'CREATED', visibility: 'PUBLIC' } } });
+    expect(d.auth.canStream).toHaveBeenCalledWith('user-jwt', SPORT_MATCH, 'BADMINTON');
+    expect(d.store.getSportMatch).toHaveBeenCalledWith(SPORT_MATCH);
+    expect(d.store.getMatch).not.toHaveBeenCalled();
+    expect(d.store.findActiveStream).toHaveBeenCalledWith(SPORT_MATCH, 'BADMINTON');
+    expect(d.store.isModerationBlocked).toHaveBeenCalledWith(SPORT_MATCH, 'BADMINTON');
+    expect(d.store.getBillingOwner).toHaveBeenCalledWith(SPORT_MATCH, 'BADMINTON');
+    expect(d.store.getUsage).toHaveBeenCalledWith(SPORT_BILLING_OWNER);
+    expect(d.store.insertStream).toHaveBeenCalledWith({
+      sport_scoring_match_id: SPORT_MATCH, sport: 'BADMINTON', created_by: USER, provider: 'CLOUDFLARE', status: 'CREATED', visibility: 'PUBLIC',
+    });
+    expect(d.cloudflare.createLiveInput).toHaveBeenCalledWith({ streamId: expect.any(String), matchId: SPORT_MATCH, sport: 'BADMINTON', requireSignedURLs: false });
+    const text = JSON.stringify(result.body);
+    expect(text).not.toContain(STREAM_KEY);
+    expect(text).not.toMatch(/rtmps|streamKey|provider_input_id|sport_scoring_match_id|created_by/i);
+  });
+
+  it('forbids users who cannot stream the sport match before looking it up', async () => {
+    const d = deps({ auth: fakeAuth({ allowed: false }) });
+    expect(await read(await createStreamCreateHandler(d)(sportRequest()))).toMatchObject({ status: 403, body: { code: 'FORBIDDEN' } });
+    expect(d.store.getSportMatch).not.toHaveBeenCalled();
+    expect(d.store.insertStream).not.toHaveBeenCalled();
+  });
+
+  it('refuses FOLLOWERS for racquet sports', async () => {
+    const d = deps();
+    const result = await read(await createStreamCreateHandler(d)(sportRequest({ visibility: 'FOLLOWERS' })));
+    expect(result).toMatchObject({ status: 400, body: { code: 'INVALID_REQUEST', error: expect.stringMatching(/followers/i) } });
+    expect(d.store.insertStream).not.toHaveBeenCalled();
+  });
+
+  it('refuses PUBLIC for a friendly but streams it to its players', async () => {
+    const d = deps();
+    const handler = createStreamCreateHandler(d);
+    const refused = await read(await handler(sportRequest({ matchId: FRIENDLY_SPORT_MATCH, visibility: 'PUBLIC' })));
+    expect(refused).toMatchObject({ status: 400, body: { code: 'INVALID_REQUEST', error: expect.stringMatching(/friendly/i) } });
+    expect(d.store.insertStream).not.toHaveBeenCalled();
+    const allowed = await read(await handler(sportRequest({ matchId: FRIENDLY_SPORT_MATCH, visibility: 'TOURNAMENT' })));
+    expect(allowed).toMatchObject({ status: 200, body: { stream: { matchId: FRIENDLY_SPORT_MATCH, sport: 'BADMINTON', visibility: 'TOURNAMENT' } } });
+  });
+
+  it('refuses missing, other-sport and finished sport matches', async () => {
+    const missing = deps({ store: fakeStore([], {}, {}) });
+    expect(await read(await createStreamCreateHandler(missing)(sportRequest()))).toMatchObject({ status: 404, body: { code: 'NOT_FOUND' } });
+    const tennis = deps({ store: fakeStore([], {}, { [SPORT_MATCH]: { status: 'LIVE', sport: 'TENNIS', friendly: false } }) });
+    expect(await read(await createStreamCreateHandler(tennis)(sportRequest()))).toMatchObject({ status: 400, body: { code: 'INVALID_REQUEST' } });
+    expect(tennis.store.insertStream).not.toHaveBeenCalled();
+    for (const status of ['COMPLETED', 'ABANDONED']) {
+      const finished = deps({ store: fakeStore([], {}, { [SPORT_MATCH]: { status, sport: 'BADMINTON', friendly: false } }) });
+      expect(await read(await createStreamCreateHandler(finished)(sportRequest()))).toMatchObject({ status: 400, body: { code: 'INVALID_REQUEST' } });
+      expect(finished.store.insertStream).not.toHaveBeenCalled();
+    }
+  });
+
+  it('does not mix up a cricket match and a sport match with the same id', async () => {
+    const cricketStream = streamRow({ status: 'LIVE', match_id: SPORT_MATCH });
+    const d = deps({ store: fakeStore([cricketStream], { [SPORT_MATCH]: 'IN_PROGRESS' }) });
+    const result = await read(await createStreamCreateHandler(d)(sportRequest()));
+    expect(result.status).toBe(200);
+    expect((result.body.stream as { id: string }).id).not.toBe(cricketStream.id);
+    expect(d.store.insertStream).toHaveBeenCalledTimes(1);
+  });
+
+  it('is idempotent per sport match and uses the row billing owner', async () => {
+    const existing = sportStreamRow({ status: 'LIVE', visibility: 'TOURNAMENT' });
+    const d = deps({ store: fakeStore([existing]) });
+    const result = await read(await createStreamCreateHandler(d)(sportRequest()));
+    expect(result).toMatchObject({ status: 200, body: { stream: { id: existing.id, matchId: SPORT_MATCH, sport: 'BADMINTON', visibility: 'TOURNAMENT' } } });
+    expect(d.store.insertStream).not.toHaveBeenCalled();
+    expect(d.store.getUsage).toHaveBeenCalledWith(SPORT_BILLING_OWNER);
+  });
+
+  it('looks up the sport billing owner for an active row without one', async () => {
+    const existing = sportStreamRow({ status: 'LIVE', billing_owner_id: null });
+    const d = deps({ store: fakeStore([existing]) });
+    expect((await createStreamCreateHandler(d)(sportRequest())).status).toBe(200);
+    expect(d.store.getBillingOwner).toHaveBeenCalledWith(SPORT_MATCH, 'BADMINTON');
+  });
+
+  it('refuses after an admin takedown of the sport match until cleared', async () => {
+    const d = deps({ store: fakeStore([sportStreamRow({ status: 'ENDED', end_reason: 'ADMIN' })]) });
+    expect(await read(await createStreamCreateHandler(d)(sportRequest()))).toMatchObject({ status: 403, body: { code: 'FORBIDDEN' } });
+    expect(d.cloudflare.createLiveInput).not.toHaveBeenCalled();
+  });
+
+  it('keeps the no-owner refusal for sport matches', async () => {
+    const d = deps();
+    d.store.getBillingOwner.mockResolvedValue(null);
+    const result = await read(await createStreamCreateHandler(d)(sportRequest()));
+    expect(result).toMatchObject({ status: 403, body: { code: 'FORBIDDEN' } });
+    expect(JSON.stringify(result.body)).toContain('no owner');
   });
 });

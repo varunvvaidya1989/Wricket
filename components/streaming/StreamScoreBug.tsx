@@ -1,13 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 
 import { Text } from '@/components/wricket/ui/Text';
 import {
-  createSpoilerGuard, nextReleaseAt, pushSnapshot, releaseDue, type SpoilerGuardState,
+  createSpoilerGuard, nextReleaseAt, releaseDue, type SpoilerGuardState,
 } from '@/lib/streaming/spoilerGuard';
 import { colors, fonts } from '@/lib/wricket/presentation/design';
 import { broadcastPalette as palette, type BallTone } from '@/lib/wricket/presentation/broadcast';
 
+import { pushKeyedSnapshot } from './keyedSpoilerGuard';
 import { scoreBugAccessibilityLabel, type ScoreBugSnapshot } from './streamViewModel';
 
 const toneColor: Record<BallTone, string> = palette;
@@ -15,16 +16,16 @@ const toneColor: Record<BallTone, string> = palette;
 /**
  * Holds score snapshots back by the video delay (spoiler guard) and returns
  * the one the viewer may see now. While `hold` is true (video paused,
- * buffering or reconnecting) nothing new is released.
+ * buffering or reconnecting) nothing new is released. Generic over any keyed
+ * snapshot: cricket ScoreBugSnapshot, RacquetScoreSnapshot, or a screen's
+ * whole guarded panel state. Duplicates (same key as the newest) are skipped.
  */
-export function useSpoilerGuardedSnapshot(snapshot: ScoreBugSnapshot | undefined, delayMs: number, hold: boolean): ScoreBugSnapshot | undefined {
-  const [guard, setGuard] = useState<SpoilerGuardState<ScoreBugSnapshot>>(createSpoilerGuard);
-  const lastKey = useRef<string | undefined>(undefined);
+export function useSpoilerGuardedSnapshot<T extends { key: string }>(snapshot: T | undefined, delayMs: number, hold: boolean): T | undefined {
+  const [guard, setGuard] = useState<SpoilerGuardState<T>>(createSpoilerGuard);
 
   useEffect(() => {
-    if (!snapshot || snapshot.key === lastKey.current) return;
-    lastKey.current = snapshot.key;
-    setGuard(state => pushSnapshot(state, snapshot, Date.now()));
+    if (!snapshot) return;
+    setGuard(state => pushKeyedSnapshot(state, snapshot, Date.now()));
   }, [snapshot]);
 
   useEffect(() => {

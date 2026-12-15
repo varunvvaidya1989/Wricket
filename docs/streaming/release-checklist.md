@@ -4,6 +4,8 @@ Everything here must be done before live video is switched on for the public (`E
 
 ## Deployment order
 
+**Badminton v1 (2026-12-15):** apply `20261216090000_streaming_racquet_sports.sql` first, then redeploy all seven `stream-*` functions (they now read `sport_scoring_match_id`), then ship flag-on builds. See [badminton requirements](badminton-streaming-requirements.md#release-order-review-finding).
+
 - Apply the stage 1 migration before deploying the updated functions or shipping a build with live video enabled. Both read fields introduced by the migration. Follow [backend setup](backend-setup.md) for secrets, sweep scheduling, and Realtime settings.
 - Verify signed live playback and replay on staging. Decide whether to restrict or remove older non-public recordings with unsigned URLs before rollout.
 - Verify private feed delivery while the public channels used by the original scoring path remain enabled.

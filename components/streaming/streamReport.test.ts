@@ -1,10 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildStreamReport, canReportStream, STREAM_REPORT_DETAILS_MAX, STREAM_REPORT_REASONS } from './streamReport';
+import { buildStreamReport, canReportStream, STREAM_REPORT_DETAILS_MAX, STREAM_REPORT_REASONS, streamReportReasonsFor } from './streamReport';
 
 describe('stream report', () => {
   it('offers every contract reason once', () => {
     expect(STREAM_REPORT_REASONS.map(item => item.reason)).toEqual(['INAPPROPRIATE', 'NOT_CRICKET', 'PRIVACY', 'COPYRIGHT', 'OTHER']);
+  });
+
+  it('offers "Not this match" instead of "Not cricket" for racquet streams', () => {
+    expect(streamReportReasonsFor('CRICKET')).toBe(STREAM_REPORT_REASONS);
+    const badminton = streamReportReasonsFor('BADMINTON');
+    expect(badminton.map(item => item.reason)).toEqual(['INAPPROPRIATE', 'NOT_THIS_MATCH', 'PRIVACY', 'COPYRIGHT', 'OTHER']);
+    expect(badminton[1].label).toBe('Not this match');
+    expect(buildStreamReport('s1', 'NOT_THIS_MATCH', '')).toEqual({ ok: true, input: { streamId: 's1', reason: 'NOT_THIS_MATCH' } });
   });
 
   it('needs a reason, and details for "something else"', () => {
