@@ -3,6 +3,7 @@ import {
   ACTIVE_STREAM_STATUSES, MAX_WEBHOOK_BYTES, NOTIFICATION_TOLERANCE_SECONDS, WEBHOOK_TOLERANCE_SECONDS,
 } from '../_shared/streaming/constants.mjs';
 import { exceedsMaxDuration, fail, isActiveStatus, json, parseJsonObject, readBody } from '../_shared/streaming/http.mjs';
+import { endStream } from '../_shared/streaming/lifecycle.mjs';
 import { notificationSecretMatches, verifyStreamSignature } from '../_shared/streaming/webhookAuth.mjs';
 
 /**
@@ -77,10 +78,10 @@ const FATAL_LIVE_INPUT_ERRORS = new Set([
   'ERR_MISSING_SUBSCRIPTION',
 ]);
 
-/** Error code from a live_input.errored payload, if present. */
+/** Error code from a live_input.errored payload, if present and well formed. */
 function liveInputErrorCode(data) {
   const code = data?.live_input_errored?.error?.code;
-  return typeof code === 'string' ? code : undefined;
+  return typeof code === 'string' && /^[A-Z0-9_]{1,64}$/.test(code) ? code : undefined;
 }
 
 async function handleLiveInputEvent({ store, cloudflare }, payload, now) {
@@ -89,13 +90,17 @@ async function handleLiveInputEvent({ store, cloudflare }, payload, now) {
   const eventType = data?.event_type;
   if (typeof inputId !== 'string' || !PROVIDER_UID_PATTERN.test(inputId) || typeof eventType !== 'string') return 'ignored';
   const stream = await store.findStreamByInputId(inputId);
-  if (!stream || !isActiveStatus(stream.status)) return 'ignored';
+  if (!stream) return 'ignored';
   const at = now.toISOString();
+  if (eventType === 'live_input.errored') {
+    // Ops: keep the last provider error on every stream we know, ended or not.
+    await store.updateStream(stream.id, { last_error_code: liveInputErrorCode(data) ?? 'ERR_UNKNOWN', last_error_at: at, updated_at: at });
+  }
+  if (!isActiveStatus(stream.status)) return 'ignored';
   switch (eventType) {
     case 'live_input.connected':
       if (exceedsMaxDuration(stream, now)) {
-        await cloudflare.disableLiveInput(inputId, { streamId: stream.id, matchId: stream.match_id });
-        await store.updateStream(stream.id, { status: 'ENDED', ended_at: at, updated_at: at }, { statuses: ACTIVE_STREAM_STATUSES });
+        await endStream({ store, cloudflare }, stream, { reason: 'EXPIRED', at: now });
         return 'ended-max-duration';
       }
       await store.updateStream(stream.id, { status: 'LIVE', started_at: stream.started_at ?? at, updated_at: at },

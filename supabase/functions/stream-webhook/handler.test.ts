@@ -93,14 +93,23 @@ describe('stream-webhook live input events', () => {
     for (const errorCode of ['ERR_GOP_OUT_OF_RANGE', 'ERR_UNHEALTHY', 'ERR_LIVE_INPUT_LLHLS_INCOMPATIBLE']) {
       expect(await read(await handler(notification('live_input.errored', { errorCode })))).toMatchObject({ status: 200, body: { outcome: 'warning' } });
     }
-    expect(store.rows[0].status).toBe('LIVE');
-    expect(store.updateStream).not.toHaveBeenCalled();
+    expect(store.rows[0]).toMatchObject({ status: 'LIVE', last_error_code: 'ERR_LIVE_INPUT_LLHLS_INCOMPATIBLE', last_error_at: NOW.toISOString() });
+    // Only the error record is written; the status is untouched.
+    for (const [, patch] of store.updateStream.mock.calls) expect(Object.keys(patch).sort()).toEqual(['last_error_at', 'last_error_code', 'updated_at']);
+  });
+
+  it('records errors on ended streams too, and ERR_UNKNOWN for a missing or malformed code', async () => {
+    const { handler, store } = setup([streamRow({ status: 'ENDED', ended_at: NOW.toISOString() })]);
+    expect(await read(await handler(notification('live_input.errored')))).toMatchObject({ body: { outcome: 'ignored' } });
+    expect(store.rows[0]).toMatchObject({ status: 'ENDED', last_error_code: 'ERR_UNKNOWN' });
+    await handler(notification('live_input.errored', { errorCode: 'bad code; drop table' }));
+    expect(store.rows[0].last_error_code).toBe('ERR_UNKNOWN');
   });
 
   it('maps a fatal errored to RECONNECTING so a publisher that keeps sending recovers', async () => {
     const { handler, store } = setup([streamRow({ status: 'LIVE' })]);
     expect(await read(await handler(notification('live_input.errored', { errorCode: 'ERR_UNSUPPORTED_VIDEO_CODEC' })))).toMatchObject({ body: { outcome: 'reconnecting' } });
-    expect(store.rows[0]).toMatchObject({ status: 'RECONNECTING', ended_at: null });
+    expect(store.rows[0]).toMatchObject({ status: 'RECONNECTING', ended_at: null, last_error_code: 'ERR_UNSUPPORTED_VIDEO_CODEC' });
     expect(await read(await handler(notification('live_input.connected')))).toMatchObject({ body: { outcome: 'live' } });
     expect(store.rows[0].status).toBe('LIVE');
   });
@@ -118,8 +127,8 @@ describe('stream-webhook live input events', () => {
     const started = new Date(NOW.getTime() - 361 * 60_000).toISOString();
     const { handler, store, cloudflare } = setup([streamRow({ status: 'RECONNECTING', started_at: started })]);
     expect(await read(await handler(notification('live_input.connected')))).toMatchObject({ body: { outcome: 'ended-max-duration' } });
-    expect(cloudflare.disableLiveInput).toHaveBeenCalledWith(INPUT, expect.any(Object));
-    expect(store.rows[0].status).toBe('ENDED');
+    expect(cloudflare.disableLiveInput).toHaveBeenCalledWith(INPUT, expect.objectContaining({ requireSignedURLs: true }));
+    expect(store.rows[0]).toMatchObject({ status: 'ENDED', end_reason: 'EXPIRED' });
   });
 
   it('asks Cloudflare to retry when the store fails', async () => {

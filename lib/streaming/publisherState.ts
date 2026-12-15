@@ -1,4 +1,4 @@
-import { STREAM_LIMITS, type QualityProfileId } from './contract';
+import { STREAM_LIMITS, type MatchStream, type QualityProfileId, type StreamEndReason, type StreamUsage } from './contract';
 
 /**
  * Streaming-phone state machine (plan §4, §8). A pure reducer: the screen
@@ -14,6 +14,10 @@ import { STREAM_LIMITS, type QualityProfileId } from './contract';
  *   for about that long, so viewers see "Reconnecting…" meanwhile).
  * - Once the user (or the duration limit) ends the stream, nothing restarts
  *   it: late "connected" events are ignored and ENDED is terminal.
+ * - When the server ends the stream (allowance used up, moderator, sweep) the
+ *   phone stops on purpose (SERVER_ENDED) instead of looping in reconnect.
+ * - A spent minutes allowance or the hourly create limit fails the attempt
+ *   with its own reason; nothing retries those automatically.
  */
 
 export type PublisherPhase =
@@ -27,7 +31,35 @@ export type PublisherPhase =
   | 'ENDED'
   | 'FAILED';
 
-export type PublisherEndReason = 'USER' | 'MAX_DURATION' | 'RECONNECT_EXPIRED' | 'CONNECT_FAILED' | 'ERROR';
+export type PublisherEndReason =
+  | 'USER'
+  | 'MAX_DURATION'
+  | 'RECONNECT_EXPIRED'
+  | 'CONNECT_FAILED'
+  | 'ERROR'
+  /** stream-create/credentials refused: the paying account's minutes are spent. */
+  | 'MINUTES_BUDGET_EXCEEDED'
+  /** stream-create refused: too many streams started in the last hour. */
+  | 'RATE_LIMITED'
+  /** The server ended the stream once the allowance (plus grace) ran out. */
+  | 'ALLOWANCE_EXHAUSTED'
+  /** A platform admin ended it (moderation kill switch). */
+  | 'ADMIN_ENDED'
+  /** The organiser (or a scorer) ended it from another device. */
+  | 'ORGANISER_ENDED'
+  /** The server ended it otherwise: time limit, connection lost too long, provider, or unknown. */
+  | 'SERVER_ENDED';
+
+/** Failure reasons a stream function can give that the streamer cannot fix by retrying now. */
+export type PublisherRejection = Extract<PublisherEndReason, 'MINUTES_BUDGET_EXCEEDED' | 'RATE_LIMITED'>;
+export type ServerEndReason = Extract<PublisherEndReason, 'ALLOWANCE_EXHAUSTED' | 'ADMIN_ENDED' | 'ORGANISER_ENDED' | 'SERVER_ENDED'>;
+
+/** The paying account's allowance as stream-create reported it, and when the phone received it. */
+export interface PublisherUsage {
+  remainingMinutes: number;
+  periodEndsAt: string;
+  receivedAt: number;
+}
 
 export interface PublisherState {
   phase: PublisherPhase;
@@ -50,6 +82,8 @@ export interface PublisherState {
   endedAt?: number;
   /** Safe, user-facing message. Never contains credentials. */
   error?: string;
+  /** Minutes allowance from stream-create; counted down locally while on air. */
+  usage?: PublisherUsage;
 }
 
 export type PublisherAction =
@@ -66,7 +100,11 @@ export type PublisherAction =
   | { type: 'TICK'; at: number }
   | { type: 'END'; at: number }
   | { type: 'STOPPED'; at: number }
-  | { type: 'FAIL'; error: string; at: number }
+  /** reason: a refusal from the stream functions (defaults to ERROR). */
+  | { type: 'FAIL'; error: string; at: number; reason?: PublisherRejection }
+  | { type: 'USAGE'; usage: StreamUsage; at: number }
+  /** The stream row became ENDED/FAILED without this phone ending it. */
+  | { type: 'SERVER_ENDED'; at: number; reason: ServerEndReason }
   | { type: 'RESET' };
 
 export const PUBLISHER_TIMING = {
@@ -76,6 +114,8 @@ export const PUBLISHER_TIMING = {
   reconnectMaxDelayMs: 15_000,
   reconnectGraceMs: STREAM_LIMITS.reconnectGraceSeconds * 1_000,
   maxDurationMs: STREAM_LIMITS.maxDurationMinutes * 60_000,
+  /** Fallback check of the stream row while on air, besides realtime changes. */
+  serverPollMs: 15_000,
 } as const;
 
 export function createPublisherState(profileId: QualityProfileId = 'STANDARD'): PublisherState {
@@ -199,7 +239,26 @@ export function publisherReducer(state: PublisherState, action: PublisherAction)
     case 'FAIL':
       if (state.phase === 'ENDED' || state.phase === 'FAILED' || state.phase === 'IDLE') return state;
       if (state.phase === 'ENDING') return { ...state, phase: 'ENDED', endedAt: action.at };
-      return fail(state, 'ERROR', action.error, action.at);
+      return fail(state, action.reason ?? 'ERROR', action.error, action.at);
+
+    case 'USAGE':
+      if (!isStreamActive(state) || state.stopRequested) return state;
+      return {
+        ...state,
+        usage: { remainingMinutes: action.usage.remainingMinutes, periodEndsAt: action.usage.periodEndsAt, receivedAt: action.at },
+      };
+
+    case 'SERVER_ENDED':
+      if (state.stopRequested) return state;
+      if (isStreamActive(state)) {
+        // Stop the camera on purpose; the screen then confirms with STOPPED.
+        return { ...clearReconnect(state), phase: 'ENDING', stopRequested: true, endReason: action.reason, error: undefined };
+      }
+      if (state.phase === 'FAILED' && state.liveSince !== undefined && !isRejection(state.endReason)) {
+        // The phone already dropped (often the ingest was cut first): explain the real reason.
+        return { ...state, phase: 'ENDED', stopRequested: true, endReason: action.reason, error: undefined, endedAt: state.endedAt ?? action.at };
+      }
+      return state;
 
     case 'RESET':
       // Only a failed attempt can be retried. ENDED is terminal by design.
@@ -229,4 +288,80 @@ export function liveElapsedSeconds(state: PublisherState, now: number): number {
 export function reconnectSecondsLeft(state: PublisherState, now: number): number {
   if (state.phase !== 'RECONNECTING' || state.reconnectingSince === undefined) return 0;
   return Math.max(0, Math.ceil((state.reconnectingSince + PUBLISHER_TIMING.reconnectGraceMs - now) / 1_000));
+}
+
+function isRejection(reason: PublisherEndReason | undefined): boolean {
+  return reason === 'MINUTES_BUDGET_EXCEEDED' || reason === 'RATE_LIMITED';
+}
+
+/** A failed attempt the streamer may try again by hand (a spent allowance cannot be). */
+export function canRetry(state: PublisherState): boolean {
+  return state.phase === 'FAILED' && state.endReason !== 'MINUTES_BUDGET_EXCEEDED';
+}
+
+/**
+ * Minutes left of the allowance now, counted down locally from the
+ * stream-create response while on air (no polling). Negative once spent.
+ */
+export function remainingMinutesNow(state: PublisherState, now: number): number | undefined {
+  const usage = state.usage;
+  if (!usage) return undefined;
+  if (state.liveSince === undefined) return usage.remainingMinutes;
+  const until = state.endedAt ?? now;
+  const countedFrom = Math.max(usage.receivedAt, state.liveSince);
+  return usage.remainingMinutes - Math.max(0, until - countedFrom) / 60_000;
+}
+
+export interface AllowanceStatus {
+  /** Whole minutes left, never negative ("42 min left this month"). */
+  minutesLeft: number;
+  /** At or below STREAM_LIMITS.lowBalanceWarningMinutes. */
+  low: boolean;
+  /** Allowance spent; the server stops the stream after the grace minutes. */
+  exhausted: boolean;
+  /** Whole minutes (rounded up) before the server stops a spent stream. */
+  graceMinutesLeft: number;
+  periodEndsAt: string;
+}
+
+export function allowanceStatus(state: PublisherState, now: number): AllowanceStatus | undefined {
+  const remaining = remainingMinutesNow(state, now);
+  if (remaining === undefined || !Number.isFinite(remaining) || !state.usage) return undefined;
+  return {
+    minutesLeft: Math.max(0, Math.floor(remaining)),
+    low: remaining <= STREAM_LIMITS.lowBalanceWarningMinutes,
+    exhausted: remaining <= 0,
+    graceMinutesLeft: Math.max(0, Math.ceil(STREAM_LIMITS.budgetGraceMinutes + Math.min(0, remaining))),
+    periodEndsAt: state.usage.periodEndsAt,
+  };
+}
+
+/** Follow the server's stream row while the phone is (or just was) on air. */
+export function followsServerRow(state: PublisherState): boolean {
+  if (state.stopRequested) return false;
+  return isStreamActive(state) || (state.phase === 'FAILED' && state.liveSince !== undefined && !isRejection(state.endReason));
+}
+
+/** The latest row for the match shows that our own stream is over. */
+export function isServerEnded(row: Pick<MatchStream, 'id' | 'status'> | undefined, streamId: string): boolean {
+  return row !== undefined && row.id === streamId && (row.status === 'ENDED' || row.status === 'FAILED');
+}
+
+/**
+ * Why the server ended it: the row's endReason when present. Without one
+ * (older rows), fall back to the local countdown: allowance spent (allowing
+ * a minute of clock skew), otherwise a generic server end.
+ */
+export function serverEndReason(state: PublisherState, now: number, rowReason?: StreamEndReason): ServerEndReason {
+  switch (rowReason) {
+    case 'ALLOWANCE': return 'ALLOWANCE_EXHAUSTED';
+    case 'ADMIN': return 'ADMIN_ENDED';
+    // We did not end it (SERVER_ENDED is ignored once we have), so another device did.
+    case 'USER': return 'ORGANISER_ENDED';
+    case 'EXPIRED':
+    case 'PROVIDER': return 'SERVER_ENDED';
+    case undefined: break;
+  }
+  const remaining = remainingMinutesNow(state, now);
+  return remaining !== undefined && remaining <= 1 ? 'ALLOWANCE_EXHAUSTED' : 'SERVER_ENDED';
 }

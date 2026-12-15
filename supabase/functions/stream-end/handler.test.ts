@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { ProviderError } from '../_shared/streaming/cloudflare.mjs';
-import { INPUT, MATCH, NOW, STREAM, deps, fakeAuth, fakeStore, post, read, streamRow } from '../_shared/streaming/testing';
+import { INPUT, MATCH, NOW, STREAM, USER, deps, fakeAuth, fakeStore, post, read, streamRow } from '../_shared/streaming/testing';
 import { createStreamEndHandler } from './handler.mjs';
 
 const request = (token: string | null = 'user-jwt') => post({ streamId: STREAM }, { token });
@@ -19,16 +19,17 @@ describe('stream-end', () => {
   it('disables the live input and marks the stream ENDED', async () => {
     const d = deps({ store: fakeStore([streamRow({ status: 'LIVE' })]) });
     const result = await read(await createStreamEndHandler(d)(request()));
-    expect(result).toMatchObject({ status: 200, body: { stream: { id: STREAM, status: 'ENDED', endedAt: NOW.toISOString() } } });
-    expect(d.cloudflare.disableLiveInput).toHaveBeenCalledWith(INPUT, { streamId: STREAM, matchId: MATCH });
+    expect(result).toMatchObject({ status: 200, body: { stream: { id: STREAM, status: 'ENDED', endedAt: NOW.toISOString(), endReason: 'USER' } } });
+    expect(d.cloudflare.disableLiveInput).toHaveBeenCalledWith(INPUT, { streamId: STREAM, matchId: MATCH, requireSignedURLs: true });
+    expect(d.store.rows[0]).toMatchObject({ end_reason: 'USER', ended_by: USER });
   });
 
   it('is idempotent for ended streams', async () => {
     const endedAt = '2026-12-14T09:30:00.000Z';
-    const d = deps({ store: fakeStore([streamRow({ status: 'ENDED', ended_at: endedAt })]) });
+    const d = deps({ store: fakeStore([streamRow({ status: 'ENDED', ended_at: endedAt, end_reason: 'ALLOWANCE' })]) });
     const handler = createStreamEndHandler(d);
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      expect(await read(await handler(request()))).toMatchObject({ status: 200, body: { stream: { status: 'ENDED', endedAt } } });
+      expect(await read(await handler(request()))).toMatchObject({ status: 200, body: { stream: { status: 'ENDED', endedAt, endReason: 'ALLOWANCE' } } });
     }
     expect(d.cloudflare.disableLiveInput).not.toHaveBeenCalled();
     expect(d.store.updateStream).not.toHaveBeenCalled();
@@ -49,5 +50,11 @@ describe('stream-end', () => {
 
   it('returns PROVIDER_UNAVAILABLE when secrets are missing', async () => {
     expect(await read(await createStreamEndHandler(deps({ cloudflare: null }))(request()))).toMatchObject({ status: 503, body: { code: 'PROVIDER_UNAVAILABLE' } });
+  });
+
+  it('returns a FAILED stream unchanged with 200', async () => {
+    const d = deps({ store: fakeStore([streamRow({ status: 'FAILED', ended_at: NOW.toISOString(), end_reason: 'PROVIDER', provider_input_id: null })]) });
+    expect(await read(await createStreamEndHandler(d)(request()))).toMatchObject({ status: 200, body: { stream: { status: 'FAILED', endReason: 'PROVIDER' } } });
+    expect(d.store.updateStream).not.toHaveBeenCalled();
   });
 });

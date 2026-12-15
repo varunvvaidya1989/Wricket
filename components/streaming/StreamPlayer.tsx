@@ -3,14 +3,19 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from 'react-native';
 
+import { useAuth } from '@/components/providers/AuthProvider';
 import { LivePill } from '@/components/wricket/broadcast/BroadcastGraphics';
 import { Button } from '@/components/wricket/ui/Button';
 import { Text } from '@/components/wricket/ui/Text';
-import type { MatchStream } from '@/lib/streaming/contract';
+import { isLiveVideoEnabled, requiresSignedPlayback, type MatchStream } from '@/lib/streaming/contract';
 import { DEFAULT_SPOILER_DELAY_MS, resolveSpoilerDelay, smoothDelayMs, type LatencySample } from '@/lib/streaming/spoilerGuard';
 import { colors, fonts } from '@/lib/wricket/presentation/design';
 
+import { signedPlaybackKind, withSignedSource } from './signedPlayback';
+import { StreamReportSheet } from './StreamReportSheet';
+import { canReportStream } from './streamReport';
 import { StreamScoreBug, useSpoilerGuardedSnapshot } from './StreamScoreBug';
+import { useSignedPlayback } from './useSignedPlayback';
 import { streamViewState, videoFrameShape, type ScoreBugSnapshot, type VideoFrameShape } from './streamViewModel';
 
 /** How often a stalled player is reloaded while the stream is reconnecting. */
@@ -34,7 +39,24 @@ export function StreamPlayer({ stream, score, onRetry, onClose }: { stream: Matc
   const [playing, setPlaying] = useState(false);
   const [shape, setShape] = useState<VideoFrameShape>(() => videoFrameShape(undefined));
   const [delay, setDelay] = useState<{ ms: number; measured: boolean }>({ ms: DEFAULT_SPOILER_DELAY_MS, measured: false });
-  const view = streamViewState(stream, { playerError, hlsSupported });
+  const auth = useAuth();
+  const [reportOpen, setReportOpen] = useState(false);
+  const canReport = canReportStream({ liveVideoEnabled: isLiveVideoEnabled(), signedIn: Boolean(auth.session) });
+  const baseView = streamViewState(stream, { playerError, hlsSupported });
+  // Non-public streams play a short-lived signed URL from stream-playback, never the stored one.
+  const signedRequired = requiresSignedPlayback(stream.visibility);
+  const signed = useSignedPlayback(stream.id, signedRequired ? signedPlaybackKind(baseView) : undefined);
+  const view = signedRequired ? withSignedSource(baseView, signed.state) : baseView;
+  const sourceKey = `${view.source}#${attempt}`;
+  // Signed URL: the first player error asks for a fresh URL (once per source) before giving up.
+  const handledErrorFor = useRef<string | undefined>(undefined);
+  const { onPlayerError: refreshSignedAfterError, onPlaying: signedPlaying } = signed;
+  const onSignedPlayerError = useCallback(() => {
+    if (handledErrorFor.current === sourceKey) return;
+    handledErrorFor.current = sourceKey;
+    if (!refreshSignedAfterError()) setPlayerError(true);
+  }, [refreshSignedAfterError, sourceKey]);
+  useEffect(() => { if (signedRequired && playing) signedPlaying(); }, [playing, signedPlaying, signedRequired]);
 
   // Reload the player when the feed comes back after a drop that stalled or broke it.
   const previousStatus = useRef(stream.status);
@@ -69,13 +91,14 @@ export function StreamPlayer({ stream, score, onRetry, onClose }: { stream: Matc
   const retry = () => {
     setPlayerError(false);
     setAttempt(value => value + 1);
+    if (signedRequired) signed.retry();
     onRetry();
   };
 
   return <View style={styles.frame}>
     <View style={[styles.video, { aspectRatio: shape.aspectRatio, maxWidth: shape.fullscreenOrientation === 'portrait' ? 420 : 720 }]} accessibilityLabel={view.kind === 'replay' ? 'Match replay video' : 'Live match video'}>
-      {view.source ? <VideoSurface key={`${view.source}#${attempt}`} source={view.source} live={view.kind !== 'replay'}
-        onError={() => setPlayerError(true)} onPlayingChange={setPlaying} onLatency={onLatency} onShape={setShape} fullscreenOrientation={shape.fullscreenOrientation} /> : null}
+      {view.source ? <VideoSurface key={sourceKey} source={view.source} live={view.kind !== 'replay'}
+        onError={signedRequired ? onSignedPlayerError : () => setPlayerError(true)} onPlayingChange={setPlaying} onLatency={onLatency} onShape={setShape} fullscreenOrientation={shape.fullscreenOrientation} /> : null}
       {view.showScoreBug && shownScore ? <StreamScoreBug snapshot={shownScore} /> : null}
       {view.title && !(view.kind === 'reconnecting' && playing) ? <View style={[styles.message, view.source ? styles.messageOverVideo : null]} accessibilityLiveRegion="polite">
         {view.kind === 'reconnecting' ? <ActivityIndicator color={colors.accent} /> : null}
@@ -91,10 +114,14 @@ export function StreamPlayer({ stream, score, onRetry, onClose }: { stream: Matc
           : view.kind === 'replay' ? 'Recording of this match'
             : 'Panels below are live data'}
       </Text>
+      {canReport ? <Pressable accessibilityRole="button" accessibilityLabel="Report this stream" onPress={() => setReportOpen(true)} hitSlop={8} style={({ pressed }) => [styles.close, pressed && { opacity: 0.7 }]}>
+        <Text style={styles.closeText}>Report</Text>
+      </Pressable> : null}
       {onClose ? <Pressable accessibilityRole="button" accessibilityLabel="Close video and stop watching" onPress={onClose} hitSlop={8} style={({ pressed }) => [styles.close, pressed && { opacity: 0.7 }]}>
         <Text style={styles.closeText}>✕ Close video</Text>
       </Pressable> : null}
     </View>
+    {canReport ? <StreamReportSheet streamId={stream.id} visible={reportOpen} onClose={() => setReportOpen(false)} /> : null}
   </View>;
 }
 

@@ -4,7 +4,21 @@
 export const STREAM_STATUSES = Object.freeze(['CREATED', 'LIVE', 'RECONNECTING', 'ENDED', 'FAILED']);
 export const ACTIVE_STREAM_STATUSES = Object.freeze(['CREATED', 'LIVE', 'RECONNECTING']);
 export const STREAM_VISIBILITIES = Object.freeze(['PUBLIC', 'TOURNAMENT', 'FOLLOWERS']);
-export const STREAM_LIMITS = Object.freeze({ maxDurationMinutes: 360, reconnectGraceSeconds: 60 });
+export const STREAM_END_REASONS = Object.freeze(['USER', 'ADMIN', 'ALLOWANCE', 'EXPIRED', 'PROVIDER']);
+export const STREAM_LIMITS = Object.freeze({
+  maxDurationMinutes: 360,
+  reconnectGraceSeconds: 60,
+  createsPerUserPerHour: 10,
+  defaultMonthlyMinutes: 600,
+  budgetGraceMinutes: 5,
+  lowBalanceWarningMinutes: 15,
+  playbackTokenMinutes: 240,
+});
+
+/** Contract requiresSignedPlayback: non-public streams play only with a signed URL. */
+export function requiresSignedPlayback(visibility) {
+  return visibility !== 'PUBLIC';
+}
 
 /** Matches in these states cannot start a new stream. */
 export const FINISHED_MATCH_STATUSES = Object.freeze(['COMPLETED', 'ABANDONED']);
@@ -22,14 +36,19 @@ export const RECORDING_RETENTION_DAYS = 30;
 export const SWEEP_RECONNECTING_SECONDS = STREAM_LIMITS.reconnectGraceSeconds + 120;
 /** stream-sweep: end CREATED streams that never connected after 15 min. */
 export const SWEEP_CREATED_SECONDS = 15 * 60;
-/** stream-sweep: rows handled per run (each may call Cloudflare). */
-export const SWEEP_BATCH_SIZE = 25;
+/** stream-sweep: rows handled per run, and how many are processed at once (each may call Cloudflare). */
+export const SWEEP_BATCH_SIZE = 100;
+export const SWEEP_CONCURRENCY = 5;
 /** Minimum length of the scheduler's shared secret. */
 export const MIN_SWEEP_SECRET_LENGTH = 32;
+
+/** stream-admin-end: free-text reason, stored server-side only (match_streams.end_note). */
+export const MAX_ADMIN_REASON_LENGTH = 500;
 
 export const MAX_REQUEST_BYTES = 4096;
 export const MAX_WEBHOOK_BYTES = 65536;
 
-/** Server-side row columns. Never send provider_input_id or created_by to clients. */
+/** Server-side row columns. Never send provider_input_id, created_by or the other server-only columns to clients. */
 export const STREAM_ROW_COLUMNS =
-  'id, match_id, sport, status, visibility, playback_url, replay_url, recording_id, provider_input_id, created_by, started_at, ended_at, created_at, status_changed_at';
+  'id, match_id, sport, status, visibility, playback_url, replay_url, recording_id, provider_input_id, created_by, billing_owner_id, '
+  + 'started_at, ended_at, created_at, status_changed_at, end_reason, end_note, ended_by, last_error_code, last_error_at';

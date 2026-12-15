@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const invoke = vi.fn();
-vi.mock('@/lib/supabase/client', () => ({ getSupabaseClient: () => ({ functions: { invoke } }) }));
+const query = { select: vi.fn(), eq: vi.fn(), maybeSingle: vi.fn() };
+const from = vi.fn(() => query);
+vi.mock('@/lib/supabase/client', () => ({ getSupabaseClient: () => ({ functions: { invoke }, from }) }));
 
 import { isLiveVideoEnabled } from './contract';
 import { StreamApiError, mapMatchStream, streamApi } from './streamApi';
@@ -33,6 +35,28 @@ describe('streamApi.credentials', () => {
     expect(failure).toBeInstanceOf(StreamApiError);
     expect(failure.code).toBe('FORBIDDEN');
     expect(invoke).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('streamApi.get', () => {
+  beforeEach(() => {
+    query.select.mockReturnValue(query);
+    query.eq.mockReturnValue(query);
+  });
+
+  it('reads one stream by id, including why it ended', async () => {
+    query.maybeSingle.mockResolvedValue({ data: {
+      id: 's1', match_id: 'm', sport: 'CRICKET', status: 'ENDED', visibility: 'PUBLIC', playback_url: null,
+      replay_url: null, started_at: null, ended_at: 'e', created_at: 'c', end_reason: 'ADMIN',
+    }, error: null });
+    await expect(streamApi.get('s1')).resolves.toMatchObject({ id: 's1', status: 'ENDED', endReason: 'ADMIN' });
+    expect(from).toHaveBeenCalledWith('match_streams');
+    expect(query.eq).toHaveBeenCalledWith('id', 's1');
+  });
+
+  it('returns undefined for a stream the user cannot see', async () => {
+    query.maybeSingle.mockResolvedValue({ data: null, error: null });
+    await expect(streamApi.get('s1')).resolves.toBeUndefined();
   });
 });
 

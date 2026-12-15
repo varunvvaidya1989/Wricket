@@ -482,3 +482,14 @@ enabled = true
 # dedicated STREAM_SWEEP_SECRET bearer token, never a user JWT.
 verify_jwt = false
 entrypoint = "./functions/stream-sweep/index.mjs"
+
+[functions.stream-playback]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/stream-playback/index.mjs"
+
+[functions.stream-admin-end]
+enabled = true
+# The handler checks the caller's JWT and platform admin membership itself.
+verify_jwt = false
+entrypoint = "./functions/stream-admin-end/index.mjs"

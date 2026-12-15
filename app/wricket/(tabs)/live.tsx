@@ -18,6 +18,8 @@ import { MyCricketTasks } from '@/components/wricket/my-wricket/MyCricketTasks';
 import { colors } from '@/lib/wricket/presentation/design';
 import { LiveVideoBadge } from '@/components/streaming/LiveVideoBadge';
 import { useLiveVideoMatchIds } from '@/lib/streaming/useMatchStream';
+import { applyCardFeedMessage, followMatchCards, type MatchFeedMessage } from '@/lib/live/matchFeed';
+import { isLiveBroadcastEnabled } from '@/lib/live/matchFeedContract';
 
 export default function HomeScreen() {
   const router = useRouter();
@@ -32,6 +34,10 @@ export default function HomeScreen() {
   const [error, setError] = useState<string>();
   const pageRequestRef = useRef(false);
   const updateTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  // Broadcast feed (scaling stage 1): constant for a build; off keeps the original subscriptions.
+  const broadcast = isLiveBroadcastEnabled();
+  const matchesRef = useRef(matches);
+  useEffect(() => { matchesRef.current = matches; }, [matches]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -85,7 +91,37 @@ export default function HomeScreen() {
   useFocusEffect(useCallback(() => { void load(); }, [load]));
   const loadedMatchIds = useMemo(() => matches.map(match => match.id), [matches]);
   const loadedMatchIdsKey = loadedMatchIds.join(',');
-  useEffect(() => liveMatchApi.subscribeLoaded(loadedMatchIds, refreshLoadedMatch), [loadedMatchIdsKey, refreshLoadedMatch]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => broadcast ? undefined : liveMatchApi.subscribeLoaded(loadedMatchIds, refreshLoadedMatch), [broadcast, loadedMatchIdsKey, refreshLoadedMatch]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Broadcast path: cards apply each match's score messages in place (no read per
+  // ball); only structural changes refresh one card. Past the channel cap, cards poll.
+  const applyCardMessage = useCallback((matchId: string, message: MatchFeedMessage) => {
+    const current = matchesRef.current.find(match => match.id === matchId);
+    if (!current) return;
+    if (applyCardFeedMessage(current, message).refresh) refreshLoadedMatch(matchId);
+    setMatches(list => list.map(match => match.id === matchId ? applyCardFeedMessage(match, message).match : match));
+  }, [refreshLoadedMatch]);
+  const stopCardFeeds = useRef<() => void>(undefined);
+  useEffect(() => {
+    const stopPrevious = stopCardFeeds.current;
+    // Attach the new list first so cards that remain visible keep their channel.
+    stopCardFeeds.current = broadcast && loadedMatchIdsKey
+      ? followMatchCards(loadedMatchIdsKey.split(','), { onMessage: applyCardMessage, onRefresh: refreshLoadedMatch })
+      : undefined;
+    stopPrevious?.();
+  }, [broadcast, loadedMatchIdsKey, applyCardMessage, refreshLoadedMatch]);
+  useEffect(() => () => stopCardFeeds.current?.(), []);
+  // New or finished public matches: reload the first page quietly (no spinner).
+  const reloadLiveList = useCallback(async () => {
+    try {
+      const page = await liveMatchApi.listPage();
+      setMatches(page.matches);
+      setNextCursor(page.nextCursor);
+      setHasMore(page.hasMore);
+    } catch {
+      // Cards keep their last scores; pull to refresh or the next status change retries.
+    }
+  }, []);
+  useEffect(() => broadcast ? liveMatchApi.subscribeList(() => { void reloadLiveList(); }) : undefined, [broadcast, reloadLiveList]);
   const liveVideoMatchIds = useLiveVideoMatchIds(loadedMatchIds);
   useEffect(() => () => {
     updateTimersRef.current.forEach(timer => clearTimeout(timer));

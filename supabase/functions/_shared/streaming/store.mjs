@@ -28,6 +28,9 @@ export function createStreamStore(client) {
     findActiveStream: matchId => single('active read',
       streams().select(STREAM_ROW_COLUMNS).eq('match_id', matchId).in('status', ACTIVE_STREAM_STATUSES).maybeSingle()),
 
+    isModerationBlocked: async matchId => Boolean(await single('moderation read',
+      streams().select('id').eq('match_id', matchId).eq('end_reason', 'ADMIN').is('moderation_cleared_at', null).maybeSingle())),
+
     findStreamByInputId: inputId => single('input read',
       streams().select(STREAM_ROW_COLUMNS).eq('provider', 'CLOUDFLARE').eq('provider_input_id', inputId).maybeSingle()),
 
@@ -43,7 +46,32 @@ export function createStreamStore(client) {
       return [...byId.values()].slice(0, limit);
     },
 
-    /** Returns null when another active stream already exists for the match. */
+    /** Account whose minutes a new stream on this match uses (tournament owner or friendly creator). */
+    getBillingOwner: matchId => single('billing owner', client.rpc('get_stream_billing_owner', { p_match_id: matchId })),
+
+    /** Minutes allowance row for the billing account (get_stream_usage). */
+    async getUsage(billingOwnerId) {
+      const rows = await single('usage', client.rpc('get_stream_usage', { p_billing_owner_id: billingOwnerId }));
+      const row = Array.isArray(rows) ? rows[0] : rows;
+      if (!row) throw new StoreError('usage');
+      return row;
+    },
+
+    /** Streams this user created since the ISO time (stream-create rate limit). */
+    async countCreatedSince(userId, sinceIso) {
+      const { count, error } = await streams().select('id', { count: 'exact', head: true })
+        .eq('created_by', userId).gte('created_at', sinceIso);
+      if (error) throw new StoreError('rate count');
+      return count ?? 0;
+    },
+
+    /** Ids of LIVE/RECONNECTING streams whose billing account is past allowance plus grace. */
+    async listOverBudgetStreamIds(limit) {
+      const rows = await single('over budget read', client.rpc('list_over_budget_streams', { p_limit: limit }));
+      return (rows ?? []).map(row => (typeof row === 'string' ? row : row?.list_over_budget_streams)).filter(Boolean);
+    },
+
+    /** Returns null when the match already has an active stream or an uncleared takedown. */
     async insertStream(row) {
       const { data, error } = await streams().insert(row).select(STREAM_ROW_COLUMNS).single();
       if (error?.code === '23505') return null;
@@ -82,6 +110,17 @@ export function createUserAuth({ url, publicKey, createClient }) {
     async canStream(token, matchId) {
       const { data, error } = await clientFor(token).rpc('can_stream_cricket_match', { p_match_id: matchId });
       if (error) throw new StoreError('permission');
+      return data === true;
+    },
+    /** True when match_streams RLS lets the caller read the row (the stream audience). */
+    async canViewStream(token, streamId) {
+      const { data, error } = await clientFor(token).from('match_streams').select('id').eq('id', streamId).maybeSingle();
+      if (error) throw new StoreError('view permission');
+      return data?.id === streamId;
+    },
+    async isPlatformAdmin(token) {
+      const { data, error } = await clientFor(token).rpc('is_stream_platform_admin');
+      if (error) throw new StoreError('admin permission');
       return data === true;
     },
   };

@@ -7,13 +7,18 @@ import {
   type EndStreamResponse,
   type MatchStream,
   type StreamCredentialsResponse,
+  type StreamEndReason,
   type StreamErrorCode,
+  type StreamPlaybackRequest,
+  type StreamUsage,
+  type StreamPlaybackResponse,
+  type StreamReportInput,
 } from './contract';
 
 /** Client for the live video backend. Shapes come from ./contract. */
 
 export class StreamApiError extends Error {
-  constructor(message: string, readonly code: StreamErrorCode | 'UNKNOWN') {
+  constructor(message: string, readonly code: StreamErrorCode | 'UNKNOWN', readonly usage?: StreamUsage) {
     super(message);
     this.name = 'StreamApiError';
   }
@@ -30,9 +35,10 @@ interface MatchStreamRow {
   started_at: string | null;
   ended_at: string | null;
   created_at: string;
+  end_reason?: StreamEndReason | null;
 }
 
-export const MATCH_STREAM_COLUMNS = 'id, match_id, sport, status, visibility, playback_url, replay_url, started_at, ended_at, created_at';
+export const MATCH_STREAM_COLUMNS = 'id, match_id, sport, status, visibility, playback_url, replay_url, started_at, ended_at, created_at, end_reason';
 
 export function mapMatchStream(row: MatchStreamRow): MatchStream {
   return {
@@ -46,6 +52,7 @@ export function mapMatchStream(row: MatchStreamRow): MatchStream {
     startedAt: row.started_at ?? undefined,
     endedAt: row.ended_at ?? undefined,
     createdAt: row.created_at,
+    endReason: row.end_reason ?? undefined,
   };
 }
 
@@ -55,9 +62,9 @@ async function invoke<T>(name: string, body: Record<string, unknown>): Promise<T
     // FunctionsHttpError keeps the response; read our { error, code } body when present.
     const context = (error as { context?: Response }).context;
     const payload = context && typeof context.json === 'function'
-      ? await context.json().catch(() => undefined) as { error?: string; code?: StreamErrorCode } | undefined
+      ? await context.json().catch(() => undefined) as { error?: string; code?: StreamErrorCode; usage?: StreamUsage } | undefined
       : undefined;
-    throw new StreamApiError(payload?.error ?? 'Live video is unavailable. Please try again.', payload?.code ?? 'UNKNOWN');
+    throw new StreamApiError(payload?.error ?? 'Live video is unavailable. Please try again.', payload?.code ?? 'UNKNOWN', payload?.usage);
   }
   return data as T;
 }
@@ -77,6 +84,16 @@ export const streamApi = {
     return data ? mapMatchStream(data as MatchStreamRow) : undefined;
   },
 
+  /** One stream by id, if the user may see it. The publisher follows its own stream with this. */
+  async get(streamId: string): Promise<MatchStream | undefined> {
+    const { data, error } = await getSupabaseClient().from('match_streams')
+      .select(MATCH_STREAM_COLUMNS)
+      .eq('id', streamId)
+      .maybeSingle();
+    if (error) throw new StreamApiError(error.message, 'UNKNOWN');
+    return data ? mapMatchStream(data as MatchStreamRow) : undefined;
+  },
+
   /** Calls onChange whenever a stream row for this match changes. Returns unsubscribe. */
   subscribeToMatch(matchId: string, onChange: () => void): () => void {
     const client = getSupabaseClient();
@@ -87,8 +104,22 @@ export const streamApi = {
     return () => { void client.removeChannel(channel); };
   },
 
-  async create(request: CreateStreamRequest): Promise<MatchStream> {
-    return (await invoke<CreateStreamResponse>(STREAM_FUNCTIONS.create, { ...request })).stream;
+  /** Creates (or returns the active) stream, with the paying account's minutes allowance. */
+  async create(request: CreateStreamRequest): Promise<CreateStreamResponse> {
+    return invoke<CreateStreamResponse>(STREAM_FUNCTIONS.create, { ...request });
+  },
+
+  /** Signed, short-lived URL for a non-public stream (see requiresSignedPlayback). */
+  async playback(streamId: string, kind: StreamPlaybackRequest['kind']): Promise<StreamPlaybackResponse> {
+    return invoke<StreamPlaybackResponse>(STREAM_FUNCTIONS.playback, { streamId, kind });
+  },
+
+  /** Reports a stream to moderators. One report per user per stream; repeats are ignored. */
+  async report(input: StreamReportInput): Promise<void> {
+    const { error } = await getSupabaseClient().from('stream_reports')
+      .upsert({ stream_id: input.streamId, reason: input.reason, details: input.details?.slice(0, 500) ?? null },
+        { onConflict: 'stream_id,reporter_id', ignoreDuplicates: true });
+    if (error) throw new StreamApiError('Your report could not be sent. Please try again.', 'UNKNOWN');
   },
 
   /** One-time ingest credentials. Keep in memory only; never log or store. */

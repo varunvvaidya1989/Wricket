@@ -20,7 +20,9 @@ import { TournamentSponsors } from '@/components/sponsors/TournamentSponsors';
 import { Screen } from '@/components/ui/Screen';
 import { SportStageLoader } from '@/components/ui/SportStageLoader';
 import { Text } from '@/components/wricket/ui/Text';
-import { CloudLiveMatch, CloudMatchContext, CloudMatchEvent, CloudMatchSquadPlayer, liveMatchApi } from '@/lib/supabase/liveMatchApi';
+import { CloudLiveMatch, CloudMatchContext, CloudMatchEvent, CloudMatchSquadPlayer, liveMatchApi, subscribeLiveMatchFeed } from '@/lib/supabase/liveMatchApi';
+import { newestEventSequence, type MatchFeed } from '@/lib/live/matchFeed';
+import { isLiveBroadcastEnabled } from '@/lib/live/matchFeedContract';
 import { colors } from '@/lib/wricket/presentation/design';
 import { radius, spacing } from '@/lib/theme/spacing';
 import { DEFAULT_RULES, MatchFormat } from '@/lib/wricket/domain/types';
@@ -74,6 +76,38 @@ export default function CloudLiveMatchScreen() {
   const latestSequenceRef = useRef(0);
   const statusRef = useRef<string | undefined>(undefined);
   const clearCelebration = useCallback(() => setCelebration(undefined), []);
+  // Broadcast feed (scaling stage 1): constant for a build; off keeps the original path untouched.
+  const broadcast = isLiveBroadcastEnabled();
+  const feedRef = useRef<MatchFeed | null>(null);
+
+  // Applies a freshly read (or, on the broadcast path, incrementally updated) match.
+  const receive = useCallback((raw: CloudLiveMatch | null) => {
+    const next = raw ? { ...raw, commentary: spectatorHistory(raw.commentary) } : null;
+    // On the broadcast path a ball's event lands before its snapshot: count both
+    // so the snapshot does not replay the ball's celebration or hide "New updates".
+    const progress = (value: CloudLiveMatch) => broadcast
+      ? Math.max(value.score.latestSequence, newestEventSequence(value))
+      : value.score.latestSequence;
+    if (!browsingHistory.current) { setHistoryMatch(next); setPendingUpdates(false); }
+    else if (next && progress(next) > latestSequenceRef.current) setPendingUpdates(true);
+    if (next && initializedRef.current) {
+      const completedNow = next.status === 'COMPLETED' && statusRef.current !== 'COMPLETED';
+      if (completedNow) {
+        setCelebration(matchWinCelebration(next));
+      } else {
+        const newest = next.commentary.find(event => event.sequence > latestSequenceRef.current);
+        const nextCelebration = newest ? celebrationForEvent(newest) : undefined;
+        if (nextCelebration) setCelebration(nextCelebration);
+      }
+    }
+    if (next) {
+      initializedRef.current = true;
+      latestSequenceRef.current = Math.max(latestSequenceRef.current, progress(next));
+      statusRef.current = next.status;
+    }
+    setMatch(next);
+    setError(next ? undefined : 'This match is unavailable');
+  }, [broadcast]);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -81,41 +115,27 @@ export default function CloudLiveMatchScreen() {
     try {
       const raw = await liveMatchApi.get(id);
       if (version !== loadVersion.current) return;
-      const next = raw ? { ...raw, commentary: spectatorHistory(raw.commentary) } : null;
-      if (!browsingHistory.current) { setHistoryMatch(next); setPendingUpdates(false); }
-      else if (next && next.score.latestSequence > latestSequenceRef.current) setPendingUpdates(true);
-      if (next && initializedRef.current) {
-        const completedNow = next.status === 'COMPLETED' && statusRef.current !== 'COMPLETED';
-        if (completedNow) {
-          setCelebration(matchWinCelebration(next));
-        } else {
-          const newest = next.commentary.find(event => event.sequence > latestSequenceRef.current);
-          const nextCelebration = newest ? celebrationForEvent(newest) : undefined;
-          if (nextCelebration) setCelebration(nextCelebration);
-        }
-      }
-      if (next) {
-        initializedRef.current = true;
-        latestSequenceRef.current = Math.max(latestSequenceRef.current, next.score.latestSequence);
-        statusRef.current = next.status;
-      }
-      setMatch(next);
-      setError(next ? undefined : 'This match is unavailable');
+      receive(raw);
     } catch (cause) {
       if (version === loadVersion.current) setError(cause instanceof Error ? cause.message : 'Could not load the live feed');
     } finally {
       if (version === loadVersion.current) setLoading(false);
     }
-  }, [id]);
+  }, [id, receive]);
+  // Pull to refresh and Retry: one full read (through the feed on the broadcast path).
+  const refresh = useCallback(() => {
+    if (broadcast) feedRef.current?.resync();
+    else void load();
+  }, [broadcast, load]);
 
   useEffect(() => {
     const requests = loadVersion;
     setMatch(null); setHistoryMatch(null); setLoading(true); setPendingUpdates(false);
     browsingHistory.current = false; initializedRef.current = false;
     latestSequenceRef.current = 0; statusRef.current = undefined;
-    void load();
+    if (!broadcast) void load();
     return () => { requests.current++; };
-  }, [load]);
+  }, [broadcast, load]);
   useEffect(() => { setTab(initialTab === 'commentary' || initialTab === 'scorecard' ? initialTab : 'summary'); }, [initialTab]);
   useEffect(() => {
     if (!id) return;
@@ -125,18 +145,34 @@ export default function CloudLiveMatchScreen() {
     void liveMatchApi.getContext(id).then(next => { if (active) setContext(next); }).catch(() => { if (active) setContextError(true); });
     return () => { active = false; };
   }, [id]);
-  useEffect(() => id ? liveMatchApi.subscribe(id, () => {
+  useEffect(() => id && !broadcast ? liveMatchApi.subscribe(id, () => {
     setRealtimeError(undefined);
     void load();
-  }, setRealtimeError) : undefined, [id, load]);
+  }, setRealtimeError) : undefined, [broadcast, id, load]);
+  // Broadcast path: one read, then each ball is applied from the match topic. The
+  // feed itself resyncs on gaps, reconnects and foreground, so no polling here.
   useEffect(() => {
+    if (!broadcast || !id) return;
+    const feed = subscribeLiveMatchFeed(id, {
+      onUpdate: raw => { receive(raw); setLoading(false); },
+      onLoadError: cause => {
+        setError(cause instanceof Error ? cause.message : 'Could not load the live feed');
+        setLoading(false);
+      },
+      onConnectionChange: (connected, message) => setRealtimeError(connected ? undefined : message ?? 'Live updates are temporarily unavailable'),
+    });
+    feedRef.current = feed;
+    return () => { feed.close(); if (feedRef.current === feed) feedRef.current = null; };
+  }, [broadcast, id, receive]);
+  useEffect(() => {
+    if (broadcast) return;
     const subscription = AppState.addEventListener('change', state => {
       if (state === 'active') void load();
     });
     // Recover missed updates after a socket reconnect, without clearing cached play.
     const recovery = setInterval(() => { if (AppState.currentState === 'active') void load(); }, 15000);
     return () => { subscription.remove(); clearInterval(recovery); };
-  }, [load]);
+  }, [broadcast, load]);
 
   const scorecard = useMemo(() => match ? buildCompleteScorecard(match) : null, [match]);
   const liveVideo = useMatchStream(id);
@@ -148,7 +184,7 @@ export default function CloudLiveMatchScreen() {
   if (!match) {
     return <Screen><Stack.Screen options={{ headerShown: false }} /><WricketHeader title="Match" backTo="/wricket/live" /><View style={styles.centered}>
       <Text variant="h2">Match unavailable</Text><Text tone="muted">{error}</Text>
-      <Pressable style={styles.retryButton} onPress={() => void load()}>
+      <Pressable style={styles.retryButton} onPress={refresh}>
         <Text variant="bodyStrong" style={{ color: colors.accentInk }}>Try again</Text>
       </Pressable>
     </View></Screen>;
@@ -167,7 +203,7 @@ export default function CloudLiveMatchScreen() {
       <View style={styles.stickyHeader}>
         {(realtimeError || error) && <Card style={{ borderColor: colors.danger }}>
           <Text variant="caption" accessibilityRole="alert">Updates interrupted. Showing the last received score.</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="Retry live updates" onPress={() => void load()} style={{ minHeight: 44, justifyContent: 'center' }}><Text tone="accent">Retry live updates</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel="Retry live updates" onPress={refresh} style={{ minHeight: 44, justifyContent: 'center' }}><Text tone="accent">Retry live updates</Text></Pressable>
         </Card>}
 
         <SectionRow label="Match sections" items={FEED_TABS} selected={tab}
@@ -178,7 +214,7 @@ export default function CloudLiveMatchScreen() {
       <ScrollView ref={scrollRef} testID="spectator-history" scrollEventThrottle={100}
         onScroll={event => { browsingHistory.current = tab === 'commentary' && (event.nativeEvent.contentOffset.y > 100 || pendingUpdates); }}
         style={styles.feedScroll}
-        refreshControl={<RefreshControl refreshing={loading} onRefresh={() => void load()} />}
+        refreshControl={<RefreshControl refreshing={loading} onRefresh={refresh} />}
         contentContainerStyle={styles.feedContent}
       >
         {match.tournamentId ? <TournamentSponsors key={match.tournamentId} parent={{ kind: 'cricket', id: match.tournamentId }} placement="match" /> : null}

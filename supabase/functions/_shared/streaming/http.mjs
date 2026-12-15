@@ -1,4 +1,4 @@
-import { ACTIVE_STREAM_STATUSES, STREAM_LIMITS } from './constants.mjs';
+import { ACTIVE_STREAM_STATUSES, STREAM_LIMITS, requiresSignedPlayback } from './constants.mjs';
 
 export const CORS_HEADERS = Object.freeze({
   'Access-Control-Allow-Origin': '*',
@@ -14,6 +14,7 @@ const STATUS_BY_CODE = Object.freeze({
   ALREADY_ENDED: 409,
   PROVIDER_UNAVAILABLE: 503,
   MINUTES_BUDGET_EXCEEDED: 429,
+  RATE_LIMITED: 429,
 });
 
 export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -25,9 +26,14 @@ export function json(status, body) {
   });
 }
 
-/** Every non-2xx response: { error, code } (contract StreamFunctionError). */
-export function fail(code, error, status = STATUS_BY_CODE[code]) {
-  return json(status, { error, code });
+/** Every non-2xx response: { error, code } (contract StreamFunctionError), plus optional extras such as usage. */
+export function fail(code, error, status = STATUS_BY_CODE[code], extra = {}) {
+  return json(status, { ...extra, error, code });
+}
+
+/** MINUTES_BUDGET_EXCEEDED with the usage, so the app can say when minutes reset. */
+export function budgetExceeded(usage, error = 'This account has used its live video minutes for this month.') {
+  return fail('MINUTES_BUDGET_EXCEEDED', error, undefined, { usage });
 }
 
 export function bearerToken(request) {
@@ -60,6 +66,26 @@ export function exceedsMaxDuration(row, now) {
   return now.getTime() - Date.parse(row.started_at) > STREAM_LIMITS.maxDurationMinutes * 60_000;
 }
 
+/** Ids and signing requirement sent with every live input create/update (a PUT must not drop requireSignedURLs). */
+export function inputIds(row) {
+  return { streamId: row.id, matchId: row.match_id, requireSignedURLs: requiresSignedPlayback(row.visibility) };
+}
+
+/** get_stream_usage row -> contract StreamUsage. */
+export function toUsage(row) {
+  return {
+    allowanceMinutes: row.allowance_minutes,
+    usedMinutes: row.used_minutes,
+    remainingMinutes: row.remaining_minutes,
+    periodEndsAt: new Date(row.period_ends_at).toISOString(),
+  };
+}
+
+/** Past the allowance plus the grace: credentials are refused and the sweep ends live streams. */
+export function isPastGrace(usage) {
+  return usage.usedMinutes > usage.allowanceMinutes + STREAM_LIMITS.budgetGraceMinutes;
+}
+
 /** Row -> contract MatchStream. Only client-safe fields. */
 export function toMatchStream(row) {
   return {
@@ -73,5 +99,6 @@ export function toMatchStream(row) {
     startedAt: row.started_at ?? undefined,
     endedAt: row.ended_at ?? undefined,
     createdAt: row.created_at,
+    endReason: row.end_reason ?? undefined,
   };
 }

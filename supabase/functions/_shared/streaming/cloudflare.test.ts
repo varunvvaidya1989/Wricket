@@ -1,9 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { STREAM_LIMITS as CONTRACT_LIMITS, STREAM_FUNCTIONS } from '../../../../lib/streaming/contract';
+import {
+  STREAM_FUNCTIONS, STREAM_LIMITS as CONTRACT_LIMITS, requiresSignedPlayback as contractRequiresSigned, type StreamVisibility,
+} from '../../../../lib/streaming/contract';
 import { ProviderError, createCloudflareStream, readCloudflareConfig } from './cloudflare.mjs';
-import { STREAM_LIMITS, STREAM_ROW_COLUMNS, SWEEP_CREATED_SECONDS, SWEEP_RECONNECTING_SECONDS } from './constants.mjs';
-import { toMatchStream } from './http.mjs';
+import {
+  STREAM_END_REASONS, STREAM_LIMITS, STREAM_ROW_COLUMNS, STREAM_VISIBILITIES, SWEEP_BATCH_SIZE, SWEEP_CONCURRENCY, SWEEP_CREATED_SECONDS,
+  SWEEP_RECONNECTING_SECONDS, requiresSignedPlayback,
+} from './constants.mjs';
+import { budgetExceeded, inputIds, isPastGrace, toMatchStream, toUsage } from './http.mjs';
 import { streamRow } from './testing';
 
 const INPUT = 'f0e1d2c3b4a5968778695a4b3c2d1e0f';
@@ -32,7 +37,7 @@ describe('Cloudflare Stream adapter', () => {
     expect(url).toBe('https://api.cloudflare.com/client/v4/accounts/acct/stream/live_inputs');
     expect(init).toMatchObject({ method: 'POST', redirect: 'error', headers: { Authorization: 'Bearer cf-token' } });
     expect(JSON.parse(String(init?.body))).toMatchObject({
-      recording: { mode: 'automatic', timeoutSeconds: 60 }, preferLowLatency: true, enabled: true, deleteRecordingAfterDays: 30,
+      recording: { mode: 'automatic', timeoutSeconds: 60, requireSignedURLs: true }, preferLowLatency: true, enabled: true, deleteRecordingAfterDays: 30,
       meta: { sportstageStreamId: 's-1', sportstageMatchId: 'm-1' },
     });
     expect(stream.playbackUrl(INPUT)).toBe(`https://customer-code1.cloudflarestream.com/${INPUT}/manifest/video.m3u8`);
@@ -51,7 +56,17 @@ describe('Cloudflare Stream adapter', () => {
     const { fetcher, stream } = client({ success: true, result: { uid: INPUT } });
     await stream.disableLiveInput(INPUT, ids);
     expect(fetcher.mock.calls[0][1]?.method).toBe('PUT');
-    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({ enabled: false, recording: { mode: 'automatic' } });
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({ enabled: false, recording: { mode: 'automatic', requireSignedURLs: true } });
+  });
+
+  it('requires signed URLs for non-public streams only, on create and on every update', async () => {
+    const { fetcher, stream } = client({ success: true, result: { uid: INPUT } });
+    await stream.createLiveInput(inputIds(streamRow({ visibility: 'PUBLIC' })));
+    await stream.disableLiveInput(INPUT, inputIds(streamRow({ visibility: 'PUBLIC' })));
+    await stream.createLiveInput(inputIds(streamRow({ visibility: 'FOLLOWERS' })));
+    await stream.disableLiveInput(INPUT, inputIds(streamRow({ visibility: 'TOURNAMENT' })));
+    const flags = fetcher.mock.calls.map(([, init]) => JSON.parse(String(init?.body)).recording.requireSignedURLs);
+    expect(flags).toEqual([false, false, true, true]);
   });
 
   it('maps HTTP, API and network failures to ProviderError without the response body', async () => {
@@ -71,13 +86,31 @@ describe('backend constants', () => {
     expect(STREAM_LIMITS).toEqual(CONTRACT_LIMITS);
     // The migration's request_stream_sweep pre-check uses 3 min / 15 min.
     expect([SWEEP_RECONNECTING_SECONDS, SWEEP_CREATED_SECONDS]).toEqual([180, 900]);
-    expect(STREAM_FUNCTIONS).toEqual({ create: 'stream-create', credentials: 'stream-credentials', end: 'stream-end', webhook: 'stream-webhook' });
+    expect(STREAM_FUNCTIONS).toEqual({
+      create: 'stream-create', credentials: 'stream-credentials', end: 'stream-end', webhook: 'stream-webhook',
+      playback: 'stream-playback', adminEnd: 'stream-admin-end',
+    });
+    for (const visibility of STREAM_VISIBILITIES as readonly StreamVisibility[]) expect(requiresSignedPlayback(visibility)).toBe(contractRequiresSigned(visibility));
+    expect(STREAM_END_REASONS).toEqual(['USER', 'ADMIN', 'ALLOWANCE', 'EXPIRED', 'PROVIDER']);
+    expect([SWEEP_BATCH_SIZE, SWEEP_CONCURRENCY]).toEqual([100, 5]);
   });
 
   it('map rows to the client shape without server-only columns', () => {
     expect(STREAM_ROW_COLUMNS).toContain('provider_input_id');
     const mapped = toMatchStream(streamRow({ replay_url: null, started_at: null }));
-    expect(Object.keys(mapped).sort()).toEqual(['createdAt', 'endedAt', 'id', 'matchId', 'playbackUrl', 'replayUrl', 'sport', 'startedAt', 'status', 'visibility']);
-    expect(JSON.stringify(mapped)).not.toMatch(/provider|created_by|recording_id/);
+    expect(Object.keys(mapped).sort()).toEqual(['createdAt', 'endReason', 'endedAt', 'id', 'matchId', 'playbackUrl', 'replayUrl', 'sport', 'startedAt', 'status', 'visibility']);
+    const ended = toMatchStream(streamRow({ status: 'ENDED', end_reason: 'ADMIN', end_note: 'secret note', last_error_code: 'ERR_X', billing_owner_id: 'owner-x' }));
+    expect(ended.endReason).toBe('ADMIN');
+    expect(JSON.stringify(ended)).not.toMatch(/provider|created_by|recording_id|secret note|ERR_X|owner-x/);
+  });
+
+  it('map usage and the budget error body', async () => {
+    const usage = toUsage({ allowance_minutes: 600, used_minutes: 606, remaining_minutes: 0, period_ends_at: '2027-01-01T00:00:00+00:00' });
+    expect(usage).toEqual({ allowanceMinutes: 600, usedMinutes: 606, remainingMinutes: 0, periodEndsAt: '2027-01-01T00:00:00.000Z' });
+    expect(isPastGrace(usage)).toBe(true);
+    expect(isPastGrace({ ...usage, usedMinutes: 605 })).toBe(false);
+    const response = budgetExceeded(usage);
+    expect(response.status).toBe(429);
+    expect(await response.json()).toEqual({ error: expect.any(String), code: 'MINUTES_BUDGET_EXCEEDED', usage });
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { ProviderError } from '../_shared/streaming/cloudflare.mjs';
-import { INPUT, NOW, fakeCloudflare, fakeStore, read, streamRow } from '../_shared/streaming/testing';
+import { BILLING_OWNER, INPUT, NOW, fakeCloudflare, fakeStore, read, streamRow, usageRow } from '../_shared/streaming/testing';
 import type { StreamRow, SweepDeps } from '../_shared/streaming/types.d.mts';
 import { createStreamSweepHandler, isExpired } from './handler.mjs';
 
@@ -50,7 +50,8 @@ describe('stream-sweep expiry', () => {
     expect(store.rows.map(row => row.status)).toEqual(['ENDED', 'ENDED', 'ENDED', 'ENDED']);
     expect(store.rows.every(row => row.ended_at === NOW.toISOString())).toBe(true);
     expect(cloudflare.disableLiveInput).toHaveBeenCalledTimes(3);
-    expect(cloudflare.disableLiveInput).toHaveBeenCalledWith(INPUT, { streamId: id(1), matchId: rows[0].match_id });
+    expect(cloudflare.disableLiveInput).toHaveBeenCalledWith(INPUT, { streamId: id(1), matchId: rows[0].match_id, requireSignedURLs: true });
+    expect(store.rows.every(row => row.end_reason === 'EXPIRED')).toBe(true);
   });
 
   it('leaves healthy and recently changed streams alone', async () => {
@@ -92,5 +93,50 @@ describe('stream-sweep expiry', () => {
 
   it('never treats ended streams as expired', () => {
     expect(isExpired(streamRow({ status: 'FAILED', ended_at: ago(1), started_at: ago(999_999) }), NOW)).toBe(false);
+  });
+});
+
+describe('stream-sweep allowance and batching', () => {
+  it('ends live streams whose account is past allowance plus grace, with ALLOWANCE', async () => {
+    const rows = [
+      streamRow({ id: id(1), status: 'LIVE', started_at: ago(3600) }),
+      streamRow({ id: id(2), status: 'RECONNECTING', status_changed_at: ago(10), started_at: ago(3600), provider_input_id: 'c'.repeat(32) }),
+    ];
+    const { handler, store, cloudflare } = setup(rows);
+    store.listOverBudgetStreamIds.mockResolvedValue([id(1), id(2)]);
+    store.getUsage.mockResolvedValue(usageRow(606));
+    expect(await read(await handler(sweep()))).toEqual({ status: 200, body: { checked: 2, ended: 2, skipped: 0, failed: 0 } });
+    expect(store.rows.map(row => [row.status, row.end_reason])).toEqual([['ENDED', 'ALLOWANCE'], ['ENDED', 'ALLOWANCE']]);
+    expect(store.getUsage).toHaveBeenCalledWith(BILLING_OWNER);
+    expect(cloudflare.disableLiveInput).toHaveBeenCalledTimes(2);
+  });
+
+  it('re-checks the allowance and skips a stream that is back within it', async () => {
+    const { handler, store, cloudflare } = setup([streamRow({ status: 'LIVE', started_at: ago(3600) })]);
+    store.listOverBudgetStreamIds.mockResolvedValue([streamRow().id]);
+    store.getUsage.mockResolvedValue(usageRow(605));
+    expect(await read(await handler(sweep()))).toMatchObject({ body: { checked: 1, ended: 0, skipped: 1 } });
+    expect(cloudflare.disableLiveInput).not.toHaveBeenCalled();
+  });
+
+  it('handles up to 100 rows per run with at most 5 in flight', async () => {
+    const rows = Array.from({ length: 120 }, (_, n) => streamRow({
+      id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, status: 'RECONNECTING', status_changed_at: ago(400),
+      provider_input_id: `input${String(n).padStart(8, '0')}`,
+    }));
+    const { handler, store, cloudflare } = setup(rows);
+    let inFlight = 0;
+    let peak = 0;
+    cloudflare.disableLiveInput.mockImplementation(async () => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await new Promise(resolve => setTimeout(resolve, 1));
+      inFlight -= 1;
+    });
+    expect(await read(await handler(sweep()))).toMatchObject({ status: 200, body: { checked: 100, ended: 100 } });
+    expect(store.listSweepCandidates).toHaveBeenCalledWith(expect.any(Object), 100);
+    expect(store.listOverBudgetStreamIds).toHaveBeenCalledWith(100);
+    expect(peak).toBe(5);
+    expect(await read(await handler(sweep()))).toMatchObject({ body: { checked: 20, ended: 20 } });
   });
 });

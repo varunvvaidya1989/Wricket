@@ -6,6 +6,12 @@ Hosting subdomain is `sportstageapp`; omit `--dev-domain` when deploying.
 
 ## Latest verified deployment
 
+14 December 2026. Streaming stage 1 is live in web deployment **wf9ig05txb** at **https://sportstageapp.expo.app**, with live video and broadcast scores enabled. The production entry bundle matches the preview export. Supabase migration **20261215090000** and all seven streaming Edge Functions are active. Cloudflare signing secrets are installed, the recording webhook points to this project, and the stream sweep is scheduled. Hosted checks confirmed the guest score topics and rejection of unauthenticated streaming requests.
+
+The Android internal build was started with the `streaming` profile as [build 7a6a154f](https://expo.dev/accounts/vcreativestudio/projects/sportstage/builds/7a6a154f-b85b-491f-a350-11ff218497b5). The platform moderator assignment and physical device pilot are tracked in the [streaming release checklist](streaming/release-checklist.md).
+
+## Previous shared organiser deployment
+
 12 December 2026. Shared cricket organiser access is live in deployment **ugy1irgwf6** at **https://sportstageapp.expo.app**. Owners grant and remove co-organisers through **Manage tournament → Organiser access**. Co-organisers manage registrations, payment status, teams, fixtures, scorers and settings. The owner controls organiser access and tournament deletion.
 
 Supabase migration **20261212133954_shared_cricket_organisers** is applied and recorded. Production schema rehearsal and live owner/co-organiser permission checks passed. Preview and production each passed actual sign-in, grants, private tournament access, team creation, revocation and management denial after revocation, with responsive checks at 320/390/1280 widths and zero browser errors. Hosted JavaScript matches the tested export with SHA-256 **8316f94c0a6a853e1d60e60b9f1403863112d03f4f4446aba0a2a2d9f7034f0e**. Validation includes **1,024 tests / 174 files**, lint, strict types, project checks and web export. Security advisor comparison found zero added findings. Temporary accounts and the verification tournament were removed, and checksums across ten production business tables matched the pre-release snapshot. Web rollback is **mt5hs2tjh9**. Private deployment evidence is under `.e2e/shared-organisers-release/`.

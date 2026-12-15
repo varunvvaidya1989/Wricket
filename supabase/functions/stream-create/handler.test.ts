@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { MATCH, STREAM_KEY, deps, fakeAuth, fakeCloudflare, fakeStore, post, read, streamRow } from '../_shared/streaming/testing';
+import { BILLING_OWNER, MATCH, NOW, STREAM_KEY, USER, deps, fakeAuth, fakeCloudflare, fakeStore, post, read, streamRow, usageRow } from '../_shared/streaming/testing';
 import { createStreamCreateHandler } from './handler.mjs';
 
 const request = (body: unknown = { matchId: MATCH, visibility: 'TOURNAMENT' }, options?: Parameters<typeof post>[1]) => post(body, options);
@@ -66,6 +66,29 @@ describe('stream-create', () => {
     expect(d.cloudflare.getIngest).not.toHaveBeenCalled();
     expect(d.store.insertStream).toHaveBeenCalledWith(expect.objectContaining({ created_by: expect.any(String), provider: 'CLOUDFLARE', status: 'CREATED' }));
     expect(d.cloudflare.createLiveInput).toHaveBeenCalledTimes(1);
+    expect(d.cloudflare.createLiveInput).toHaveBeenCalledWith(expect.objectContaining({ requireSignedURLs: false }));
+    expect(result.body.usage).toEqual({ allowanceMinutes: 600, usedMinutes: 100, remainingMinutes: 500, periodEndsAt: '2027-01-01T00:00:00.000Z' });
+    expect(d.store.getUsage).toHaveBeenCalledWith(BILLING_OWNER);
+  });
+
+  it('refuses to restart a stream taken down by an admin until the takedown is cleared', async () => {
+    const ended = streamRow({ status: 'ENDED', end_reason: 'ADMIN' });
+    const d = deps({ store: fakeStore([ended]) });
+    const handler = createStreamCreateHandler(d);
+    expect(await read(await handler(request()))).toMatchObject({ status: 403, body: { code: 'FORBIDDEN' } });
+    expect(d.cloudflare.createLiveInput).not.toHaveBeenCalled();
+
+    ended.moderation_cleared_at = NOW.toISOString();
+    expect((await handler(request())).status).toBe(200);
+    expect(d.cloudflare.createLiveInput).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns forbidden when a takedown wins the database race', async () => {
+    const store = fakeStore([streamRow({ status: 'ENDED', end_reason: 'ADMIN' })]);
+    store.isModerationBlocked.mockResolvedValueOnce(false);
+    const d = deps({ store });
+    expect(await read(await createStreamCreateHandler(d)(request()))).toMatchObject({ status: 403, body: { code: 'FORBIDDEN' } });
+    expect(d.cloudflare.createLiveInput).not.toHaveBeenCalled();
   });
 
   it('is idempotent: returns the active stream without a new live input', async () => {
@@ -108,7 +131,7 @@ describe('stream-create', () => {
     d.cloudflare.createLiveInput.mockRejectedValueOnce(new ProviderError(500));
     const result = await read(await createStreamCreateHandler(d)(request()));
     expect(result).toMatchObject({ status: 502, body: { code: 'PROVIDER_UNAVAILABLE' } });
-    expect(d.store.rows[0]).toMatchObject({ status: 'FAILED', ended_at: expect.any(String) });
+    expect(d.store.rows[0]).toMatchObject({ status: 'FAILED', ended_at: expect.any(String), end_reason: 'PROVIDER' });
     expect(d.log).toHaveBeenCalledWith('stream-create.failed', { kind: 'provider', status: 500 });
   });
 
@@ -118,5 +141,57 @@ describe('stream-create', () => {
     const result = await read(await createStreamCreateHandler(d)(request()));
     expect(result).toMatchObject({ status: 503, body: { code: 'PROVIDER_UNAVAILABLE' } });
     expect(JSON.stringify(result.body) + JSON.stringify(d.log.mock.calls)).not.toContain('secret');
+  });
+
+  it('requires signed URLs on the live input of non-public streams', async () => {
+    for (const visibility of ['TOURNAMENT', 'FOLLOWERS']) {
+      const d = deps();
+      await createStreamCreateHandler(d)(request({ matchId: MATCH, visibility }));
+      expect(d.cloudflare.createLiveInput).toHaveBeenCalledWith(expect.objectContaining({ requireSignedURLs: true }));
+    }
+  });
+
+  it('returns usage with an existing active stream, without spend checks', async () => {
+    const d = deps({ store: fakeStore([streamRow({ status: 'LIVE' })]) });
+    d.store.getUsage.mockResolvedValue(usageRow(700));
+    const result = await read(await createStreamCreateHandler(d)(request()));
+    expect(result).toMatchObject({ status: 200, body: { stream: { status: 'LIVE' }, usage: { remainingMinutes: 0, usedMinutes: 700 } } });
+    expect(d.store.countCreatedSince).not.toHaveBeenCalled();
+  });
+
+  it('rate limits a user who created too many streams in the last hour', async () => {
+    const recent = Array.from({ length: 10 }, (_, n) => streamRow({
+      id: `00000000-0000-4000-8000-00000000e0${String(n).padStart(2, '0')}`,
+      match_id: `00000000-0000-4000-8000-00000000f0${String(n).padStart(2, '0')}`,
+      status: 'ENDED', ended_at: NOW.toISOString(), created_by: USER, created_at: new Date(NOW.getTime() - 30 * 60_000).toISOString(),
+    }));
+    const d = deps({ store: fakeStore(recent) });
+    expect(await read(await createStreamCreateHandler(d)(request()))).toMatchObject({ status: 429, body: { code: 'RATE_LIMITED' } });
+    expect(d.store.countCreatedSince).toHaveBeenCalledWith(USER, new Date(NOW.getTime() - 3_600_000).toISOString());
+    expect(d.store.insertStream).not.toHaveBeenCalled();
+    recent.pop();
+    expect((await createStreamCreateHandler(deps({ store: fakeStore(recent) }))(request())).status).toBe(200);
+  });
+
+  it('refuses a new stream when the paying account has no minutes left, with the usage', async () => {
+    const d = deps();
+    d.store.getUsage.mockResolvedValue(usageRow(600));
+    const result = await read(await createStreamCreateHandler(d)(request()));
+    expect(result).toEqual({ status: 429, body: {
+      error: expect.any(String), code: 'MINUTES_BUDGET_EXCEEDED',
+      usage: { allowanceMinutes: 600, usedMinutes: 600, remainingMinutes: 0, periodEndsAt: '2027-01-01T00:00:00.000Z' },
+    } });
+    expect(d.store.insertStream).not.toHaveBeenCalled();
+    expect(d.cloudflare.createLiveInput).not.toHaveBeenCalled();
+  });
+
+  it('refuses clearly when the match has no owner to bill', async () => {
+    const d = deps();
+    d.store.getBillingOwner.mockResolvedValue(null);
+    const res = await read(await createStreamCreateHandler(d)(request()));
+    expect(res).toMatchObject({ status: 403, body: { code: 'FORBIDDEN' } });
+    expect(JSON.stringify(res.body)).toContain('no owner');
+    expect(d.store.insertStream).not.toHaveBeenCalled();
+    expect(d.cloudflare.createLiveInput).not.toHaveBeenCalled();
   });
 });

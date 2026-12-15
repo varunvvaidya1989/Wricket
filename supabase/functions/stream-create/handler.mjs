@@ -1,5 +1,5 @@
-import { FINISHED_MATCH_STATUSES, STREAM_VISIBILITIES } from '../_shared/streaming/constants.mjs';
-import { UUID_PATTERN, fail, json, toMatchStream } from '../_shared/streaming/http.mjs';
+import { FINISHED_MATCH_STATUSES, STREAM_LIMITS, STREAM_VISIBILITIES } from '../_shared/streaming/constants.mjs';
+import { UUID_PATTERN, budgetExceeded, fail, inputIds, json, toMatchStream, toUsage } from '../_shared/streaming/http.mjs';
 import { createUserFunction } from '../_shared/streaming/userFunction.mjs';
 
 /**
@@ -7,6 +7,11 @@ import { createUserFunction } from '../_shared/streaming/userFunction.mjs';
  * Idempotent per match: returns the active stream when one exists. The row is
  * inserted before the provider call so the one-active-per-match index (not the
  * provider) decides concurrent requests. Ingest credentials are never returned.
+ *
+ * Spend controls (new streams only): RATE_LIMITED when the caller created
+ * STREAM_LIMITS.createsPerUserPerHour streams in the last hour;
+ * MINUTES_BUDGET_EXCEEDED (with usage) when the paying account has no minutes
+ * left this month. The response carries that account's usage.
  */
 export function createStreamCreateHandler(deps) {
   return createUserFunction('stream-create', deps, async ({ body, token, userId, now }) => {
@@ -27,28 +32,57 @@ export function createStreamCreateHandler(deps) {
     }
 
     let stream = await deps.store.findActiveStream(matchId);
-    if (!stream) {
-      stream = await deps.store.insertStream({
-        match_id: matchId, sport: 'CRICKET', created_by: userId, provider: 'CLOUDFLARE', status: 'CREATED', visibility,
-      });
-      // Another request won the one-active-stream index: return its stream.
-      stream ??= await deps.store.findActiveStream(matchId);
-      if (!stream) throw new Error('Stream row unavailable');
+    if (stream) return respond(deps, stream, now);
+    if (await deps.store.isModerationBlocked(matchId)) return moderationBlocked();
+
+    const billingOwnerId = await deps.store.getBillingOwner(matchId);
+    if (!billingOwnerId) return noBillingOwner();
+    const hourAgo = new Date(now.getTime() - 3_600_000).toISOString();
+    if (await deps.store.countCreatedSince(userId, hourAgo) >= STREAM_LIMITS.createsPerUserPerHour) {
+      return fail('RATE_LIMITED', 'Too many live streams started in the last hour. Please wait and try again.');
     }
-    if (stream.provider_input_id) return json(200, { stream: toMatchStream(stream) });
-    return json(200, { stream: toMatchStream(await provision(deps, stream, now)) });
+    const usage = toUsage(await deps.store.getUsage(billingOwnerId));
+    if (usage.remainingMinutes <= 0) return budgetExceeded(usage);
+
+    stream = await deps.store.insertStream({
+      match_id: matchId, sport: 'CRICKET', created_by: userId, provider: 'CLOUDFLARE', status: 'CREATED', visibility,
+    });
+    // A concurrent create or takedown may have claimed the match's stream slot.
+    if (!stream) {
+      stream = await deps.store.findActiveStream(matchId);
+      if (!stream && await deps.store.isModerationBlocked(matchId)) return moderationBlocked();
+    }
+    if (!stream) throw new Error('Stream row unavailable');
+    if (!stream.provider_input_id) stream = await provision(deps, stream, now);
+    return json(200, { stream: toMatchStream(stream), usage });
   });
+}
+
+// Tournament owner and match creator are both gone: nobody's minutes to use.
+function noBillingOwner() {
+  return fail('FORBIDDEN', 'This match has no owner whose streaming minutes can be used. Contact support for help.');
+}
+
+function moderationBlocked() {
+  return fail('FORBIDDEN', 'SportStage stopped live streaming for this match. Contact support for help.');
+}
+
+async function respond(deps, stream, now) {
+  const current = stream.provider_input_id ? stream : await provision(deps, stream, now);
+  const billingOwnerId = current.billing_owner_id ?? await deps.store.getBillingOwner(current.match_id);
+  if (!billingOwnerId) return noBillingOwner();
+  return json(200, { stream: toMatchStream(current), usage: toUsage(await deps.store.getUsage(billingOwnerId)) });
 }
 
 async function provision(deps, stream, now) {
   const at = now.toISOString();
-  const ids = { streamId: stream.id, matchId: stream.match_id };
   let input;
   try {
-    input = await deps.cloudflare.createLiveInput(ids);
+    // Non-public streams require signed URLs for live playback and recordings.
+    input = await deps.cloudflare.createLiveInput(inputIds(stream));
   } catch (error) {
     // Free the match for a retry. Guarded so a concurrent success is not overwritten.
-    await deps.store.updateStream(stream.id, { status: 'FAILED', ended_at: at, updated_at: at },
+    await deps.store.updateStream(stream.id, { status: 'FAILED', ended_at: at, updated_at: at, end_reason: 'PROVIDER' },
       { statuses: ['CREATED'], inputMissing: true }).catch(() => undefined);
     throw error;
   }

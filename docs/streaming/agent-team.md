@@ -10,6 +10,7 @@ How SportStage's lightweight live streaming ([plan](../lightweight-live-streamin
 | **streaming-backend** | `match_streams` migration, `stream-*` Edge Functions, Cloudflare Stream adapter, webhook, setup doc. |
 | **streaming-viewer** | Player, score overlay, spoiler guard, live-video badge, replay. |
 | **streaming-publisher** | Publisher library choice, native config and permissions, "Go live" screen, state machine, quality profiles. |
+| **streaming-tester** | Cross-cutting tests (contract, RLS, realtime fan-out, signing, allowance), load simulation, device test plan, full suite. Never edits product code. |
 | **streaming-reviewer** | Independent security/correctness review of the combined change and the full build gate. Read-only. |
 
 ## Flow
@@ -17,8 +18,9 @@ How SportStage's lightweight live streaming ([plan](../lightweight-live-streamin
 1. Lead writes the contract (`lib/streaming/contract.ts`), the client API (`lib/streaming/streamApi.ts`) and installs shared dependencies.
 2. Backend, viewer and publisher work **in parallel in the same working tree**, each only inside the files they own (see each agent definition). Anything outside their area goes back to the lead as a request in their final report.
 3. Lead integrates, fixes conflicts and runs `npm run build:check`.
-4. Reviewer reviews the combined change. Lead fixes confirmed findings and re-runs the gate.
-5. Lead commits. Release steps (applying the migration, setting secrets, enabling the flag, store builds) need the product owner's go-ahead.
+4. Tester tests the combined change and reports defects; builders or the lead fix them.
+5. Reviewer reviews the combined change. Lead fixes confirmed findings and re-runs the gate.
+6. Lead commits. Release steps (applying the migration, setting secrets, enabling the flag, store builds) need the product owner's go-ahead.
 
 ## Rules for every agent
 
@@ -34,3 +36,16 @@ How SportStage's lightweight live streaming ([plan](../lightweight-live-streamin
 - Deliverables in the agent definition exist and work.
 - Own tests pass; `npx tsc --noEmit` and `npm run lint` show no errors in owned files.
 - Final report: files changed, decisions taken, what was verified and how, what could not be verified (for example on a real device), and any requests for the lead.
+
+## Scaling stage 1 ownership ([plan](scaling-plan.md))
+
+The first migration (`20261214100000_match_streams.sql`) is **applied to production**: never edit it. Stage 1 database work goes in a new migration.
+
+| Owner | Files |
+|---|---|
+| Lead | `lib/streaming/contract.ts`, `lib/streaming/streamApi.ts`, `lib/live/matchFeedContract.ts`, `.env.example`, `docs/streaming/scaling-plan.md`, `docs/streaming/release-checklist.md`, this file |
+| streaming-backend | `supabase/migrations/20261215090000_streaming_scale_stage1.sql` and its PGlite test `lib/streaming/streaming-scale-migration.test.ts`; `supabase/functions/stream-*` (including new `stream-playback`, `stream-admin-end`); `supabase/functions/_shared/streaming/**`; `[functions.stream-*]` in `supabase/config.toml`; `docs/streaming/backend-setup.md` |
+| streaming-viewer | `lib/live/matchFeed.ts` (+ tests), the subscription functions in `lib/supabase/liveMatchApi.ts` (add flag-gated paths, do not change the flag-off behaviour), `app/wricket/match/[id]/live.tsx`, `app/wricket/(tabs)/live.tsx`, `app/wricket/tournament/[id]/live.tsx`, `app/wricket/team/[id].tsx` (subscription calls only), `components/streaming/StreamPlayer.tsx`, `components/streaming/useLiveScoreSnapshot.ts`, `lib/streaming/useMatchStream.ts`, new viewer components under `components/streaming/` |
+| streaming-publisher | `components/streaming/publisher/**`, `lib/streaming/publisherState.ts`, `lib/streaming/qualitySelection.ts` (+ tests) |
+| streaming-tester | `lib/streaming/scale/**`, `scripts/streaming/**`, `docs/streaming/device-test-plan.md`, `docs/streaming/test-report.md` |
+| streaming-reviewer | `docs/streaming/review.md` |

@@ -14,13 +14,20 @@ import { Text } from '@/components/wricket/ui/Text';
 import { WricketHeader } from '@/components/wricket/ui/WricketHeader';
 import { QUALITY_PROFILES, type MatchStream, type QualityProfileId, type StreamVisibility } from '@/lib/streaming/contract';
 import {
+  PUBLISHER_TIMING,
+  allowanceStatus,
+  canRetry,
   createPublisherState,
+  followsServerRow,
+  isServerEnded,
   isStreamActive,
   liveElapsedSeconds,
   needsProductionMode,
   publisherReducer,
   reconnectSecondsLeft,
+  serverEndReason,
   shouldAttemptReconnect,
+  type PublisherEndReason,
 } from '@/lib/streaming/publisherState';
 import {
   PROFILE_ORDER,
@@ -40,7 +47,17 @@ import { colors } from '@/lib/wricket/presentation/design';
 
 import { Publisher, publisherSupported, requestPublisherPermissions } from './Publisher';
 import { PublisherUnavailable } from './PublisherUnavailable';
-import { defaultVisibility, formatBitrate, formatClock, visibilityOptions } from './publisherLogic';
+import {
+  allowanceLabel,
+  allowanceWarning,
+  defaultVisibility,
+  describeStreamFailure,
+  endedCopy,
+  failureTitle,
+  formatBitrate,
+  formatClock,
+  visibilityOptions,
+} from './publisherLogic';
 import type { PublisherEvent, PublisherHandle, PublisherPermissions } from './types';
 import { StreamScoreBug } from '@/components/streaming/StreamScoreBug';
 import { useLiveScoreSnapshot } from '@/components/streaming/useLiveScoreSnapshot';
@@ -65,9 +82,12 @@ function confirmAction(title: string, message: string, confirmLabel: string, onC
   ]);
 }
 
-function safeMessage(error: unknown): string {
+function streamFailure(error: unknown, periodEndsAt: string | undefined) {
   // StreamApiError messages come from our own Edge Functions and are user-facing.
-  return error instanceof StreamApiError ? error.message : 'Live video is unavailable. Please try again.';
+  // A spent-budget refusal carries the allowance; its periodEndsAt is the reset date.
+  return error instanceof StreamApiError
+    ? describeStreamFailure(error.code, error.message, error.usage?.periodEndsAt ?? periodEndsAt, Date.now())
+    : describeStreamFailure(undefined, undefined, periodEndsAt, Date.now());
 }
 
 /**
@@ -194,6 +214,46 @@ function GoLiveFlow({ matchId }: { matchId: string }) {
     void endOnServer().finally(() => dispatch({ type: 'STOPPED', at: Date.now() }));
   }, [state.phase, endOnServer]);
 
+  // Follow our stream row while on air: if the server ends it (allowance spent,
+  // moderator, sweep), stop cleanly instead of reconnecting to a closed input.
+  // Realtime changes give the quick answer; a light poll covers missed events.
+  const followedStreamId = streamOpen && followsServerRow(state) ? stream.current?.id : undefined;
+  useEffect(() => {
+    if (!followedStreamId) return;
+    let active = true;
+    let inFlight = false;
+    const check = () => {
+      if (!active || inFlight) return;
+      inFlight = true;
+      // Our own row by id: a newer stream for the match must not hide our end.
+      streamApi.get(followedStreamId)
+        .then(row => {
+          if (!active || !isServerEnded(row, followedStreamId)) return;
+          // Already closed on the server: never send stream-end for it.
+          serverClosed.current = true;
+          setStreamOpen(false);
+          setEndError(undefined);
+          const at = Date.now();
+          dispatch({ type: 'SERVER_ENDED', at, reason: serverEndReason(stateRef.current, at, row?.endReason) });
+        })
+        .catch(() => undefined)
+        .finally(() => { inFlight = false; });
+    };
+    let unsubscribe: () => void = () => undefined;
+    try {
+      unsubscribe = streamApi.subscribeToMatch(matchId, check);
+    } catch {
+      // Realtime unavailable: the poll below still notices.
+    }
+    const timer = setInterval(check, PUBLISHER_TIMING.serverPollMs);
+    check();
+    return () => {
+      active = false;
+      clearInterval(timer);
+      unsubscribe();
+    };
+  }, [followedStreamId, matchId]);
+
   // Leaving the screen while on air ends the stream (after confirmation).
   usePreventRemove(isStreamActive(state), ({ data }) => {
     confirmAction('End the stream?', 'Leaving this screen ends the live stream for everyone watching.', 'End stream', () => {
@@ -270,10 +330,11 @@ function GoLiveFlow({ matchId }: { matchId: string }) {
     setNotice(undefined);
     quality.current = createQualityMonitor(state.profileId);
     try {
-      const created = await streamApi.create({ matchId, visibility });
+      const { stream: created, usage } = await streamApi.create({ matchId, visibility });
       stream.current = created;
       serverClosed.current = false;
       setStreamOpen(true);
+      if (usage) dispatch({ type: 'USAGE', usage, at: Date.now() });
       if (stateRef.current.phase !== 'CONNECTING') {
         // Cancelled while the server was creating it: end it too.
         if (stateRef.current.stopRequested) void endOnServer();
@@ -284,7 +345,9 @@ function GoLiveFlow({ matchId }: { matchId: string }) {
       if (stateRef.current.phase !== 'CONNECTING') return;
       publisher.current?.start({ rtmpsUrl: credentials.rtmpsUrl, streamKey: credentials.streamKey }, QUALITY_PROFILES[state.profileId]);
     } catch (error) {
-      dispatch({ type: 'FAIL', error: safeMessage(error), at: Date.now() });
+      // Spend-control refusals fail with their own reason; nothing retries them automatically.
+      const failure = streamFailure(error, stateRef.current.usage?.periodEndsAt);
+      dispatch({ type: 'FAIL', error: failure.error, reason: failure.reason, at: Date.now() });
     }
   };
 
@@ -299,8 +362,11 @@ function GoLiveFlow({ matchId }: { matchId: string }) {
   };
 
   if (state.phase === 'ENDED') {
-    return <EndedSummary seconds={liveElapsedSeconds(state, now)} reason={state.endReason} profileId={state.profileId} endError={endError} streamOpen={streamOpen} onRetryEnd={retryEnd} onDone={() => router.back()} />;
+    return <EndedSummary seconds={liveElapsedSeconds(state, now)} reason={state.endReason} periodEndsAt={state.usage?.periodEndsAt} profileId={state.profileId} endError={endError} streamOpen={streamOpen} onRetryEnd={retryEnd} onDone={() => router.back()} />;
   }
+
+  const allowance = allowanceStatus(state, now);
+  const lowBalance = allowanceWarning(allowance);
 
   if (production) {
     const live = state.phase === 'LIVE' || state.phase === 'RECONNECTING';
@@ -317,8 +383,10 @@ function GoLiveFlow({ matchId }: { matchId: string }) {
             <View style={[styles.dot, { backgroundColor: health.color }]} /><Text variant="caption">{formatBitrate(bitrate)}</Text>
           </View> : null}
           <View style={{ flex: 1 }} />
+          {allowance && (live || state.phase === 'CONNECTING') ? <View style={styles.previewBadge}><Text variant="caption" tone="muted" style={allowance.low ? { color: colors.gold } : undefined}>{allowanceLabel(allowance)}</Text></View> : null}
           <View style={styles.previewBadge}><Text variant="caption">{QUALITY_PROFILES[state.profileId].label}</Text></View>
         </View>
+        {live && lowBalance ? <Banner tone="gold" text={lowBalance} /> : null}
         {state.phase === 'RECONNECTING' ? <Banner tone="gold" text={`Reconnecting… ${reconnectSecondsLeft(state, now)}s left before the stream stops`} /> : null}
         {heat === 'HOT' ? <Banner tone="danger" text="Phone is hot. Quality was lowered; keep it out of direct sun." /> : heat === 'WARM' ? <Banner tone="gold" text="Phone is getting warm." /> : null}
         {notice ? <Banner tone="gold" text={notice} /> : null}
@@ -350,11 +418,11 @@ function GoLiveFlow({ matchId }: { matchId: string }) {
       </View>
 
       {state.phase === 'FAILED' ? <Card style={styles.dangerCard}>
-        <Text variant="overline" style={{ color: colors.danger }}>{wasLive ? 'STREAM STOPPED' : 'COULD NOT START'}</Text>
+        <Text variant="overline" style={{ color: colors.danger }}>{failureTitle(state.endReason, wasLive)}</Text>
         <Text style={{ marginTop: 8 }}>{state.error}</Text>
         {endError ? <Text tone="danger" style={{ marginTop: 8 }}>{endError}</Text> : null}
         <View style={[styles.row, { marginTop: 14 }]}>
-          <Button title="Try again" onPress={() => dispatch({ type: 'RESET' })} />
+          {canRetry(state) ? <Button title="Try again" onPress={() => dispatch({ type: 'RESET' })} /> : null}
           {streamOpen ? <Button title="End stream" variant="secondary" onPress={retryEnd} /> : null}
         </View>
       </Card> : null}
@@ -391,13 +459,15 @@ function GoLiveFlow({ matchId }: { matchId: string }) {
   </SafeAreaView>;
 }
 
-function EndedSummary({ seconds, reason, profileId, endError, streamOpen, onRetryEnd, onDone }: {
-  seconds: number; reason?: string; profileId: QualityProfileId; endError?: string; streamOpen: boolean; onRetryEnd: () => void; onDone: () => void;
+function EndedSummary({ seconds, reason, periodEndsAt, profileId, endError, streamOpen, onRetryEnd, onDone }: {
+  seconds: number; reason?: PublisherEndReason; periodEndsAt?: string; profileId: QualityProfileId; endError?: string; streamOpen: boolean; onRetryEnd: () => void; onDone: () => void;
 }) {
+  const copy = endedCopy(reason, periodEndsAt, Date.now());
   return <SafeAreaView style={styles.page} edges={['top', 'left', 'right', 'bottom']}>
     <ScrollView contentContainerStyle={styles.setup}>
-      <Text variant="overline" tone="muted">{reason === 'MAX_DURATION' ? 'TIME LIMIT REACHED' : 'STREAM ENDED'}</Text>
+      <Text variant="overline" tone="muted" style={copy.detail ? { color: colors.gold } : undefined}>{copy.overline}</Text>
       <Text variant="h1">Thanks for streaming.</Text>
+      {copy.detail ? <Text>{copy.detail}</Text> : null}
       <Card>
         <Row label="Time live" value={formatClock(seconds)} />
         <Row label="Quality at the end" value={QUALITY_PROFILES[profileId].label} />

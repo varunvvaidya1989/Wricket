@@ -26,11 +26,21 @@ export function readCloudflareConfig(getEnv) {
   return { accountId, apiToken, customerCode };
 }
 
-/** Live input settings; also re-sent on update so a PUT cannot reset them. */
-function liveInputSettings({ streamId, matchId }, enabled) {
+/**
+ * Live input settings; also re-sent on update so a PUT cannot reset them.
+ * recording.requireSignedURLs makes both the live playback (by input id) and
+ * its recordings need a signed token (developers.cloudflare.com/stream/
+ * stream-live/watch-live-stream/ and the live_inputs API reference). It
+ * defaults to true when a caller does not say, so a mistake fails closed.
+ */
+function liveInputSettings({ streamId, matchId, requireSignedURLs }, enabled) {
   return {
     meta: { name: `sportstage-match-${matchId}`, sportstageStreamId: streamId, sportstageMatchId: matchId },
-    recording: { mode: 'automatic', timeoutSeconds: STREAM_LIMITS.reconnectGraceSeconds },
+    recording: {
+      mode: 'automatic',
+      timeoutSeconds: STREAM_LIMITS.reconnectGraceSeconds,
+      requireSignedURLs: requireSignedURLs !== false,
+    },
     preferLowLatency: true,
     deleteRecordingAfterDays: RECORDING_RETENTION_DAYS,
     enabled,
@@ -65,7 +75,7 @@ export function createCloudflareStream({ accountId, apiToken, customerCode, fetc
   };
 
   return {
-    /** HLS manifest for a live input or a recording (video) uid. */
+    /** HLS manifest for a live input uid, a recording (video) uid, or a signed token in their place. */
     playbackUrl(uid) {
       return `https://customer-${customerCode}.cloudflarestream.com/${uid}/manifest/video.m3u8`;
     },

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { ProviderError } from '../_shared/streaming/cloudflare.mjs';
-import { INPUT, NOW, STREAM, STREAM_KEY, deps, fakeAuth, fakeStore, post, read, streamRow } from '../_shared/streaming/testing';
+import { BILLING_OWNER, INPUT, NOW, STREAM, STREAM_KEY, deps, fakeAuth, fakeStore, post, read, streamRow, usageRow } from '../_shared/streaming/testing';
 import { createStreamCredentialsHandler } from './handler.mjs';
 
 const request = (body: unknown = { streamId: STREAM }, token: string | null = 'user-jwt') => post(body, { token });
@@ -62,5 +62,30 @@ describe('stream-credentials', () => {
     const d = deps({ store: fakeStore([streamRow()]) });
     d.cloudflare.getIngest.mockRejectedValueOnce(new ProviderError(403));
     expect(await read(await createStreamCredentialsHandler(d)(request()))).toMatchObject({ status: 502, body: { code: 'PROVIDER_UNAVAILABLE' } });
+  });
+
+  it('refuses credentials past the allowance plus grace, with the usage', async () => {
+    const d = deps({ store: fakeStore([streamRow({ status: 'LIVE' })]) });
+    d.store.getUsage.mockResolvedValue(usageRow(606));
+    const result = await read(await createStreamCredentialsHandler(d)(request()));
+    expect(result).toEqual({ status: 429, body: {
+      error: expect.any(String), code: 'MINUTES_BUDGET_EXCEEDED',
+      usage: { allowanceMinutes: 600, usedMinutes: 606, remainingMinutes: 0, periodEndsAt: '2027-01-01T00:00:00.000Z' },
+    } });
+    expect(d.store.getUsage).toHaveBeenCalledWith(BILLING_OWNER);
+    expect(d.cloudflare.getIngest).not.toHaveBeenCalled();
+  });
+
+  it('still hands out credentials within the grace period', async () => {
+    const d = deps({ store: fakeStore([streamRow({ status: 'RECONNECTING' })]) });
+    d.store.getUsage.mockResolvedValue(usageRow(605));
+    expect((await read(await createStreamCredentialsHandler(d)(request()))).status).toBe(200);
+    expect(d.cloudflare.getIngest).toHaveBeenCalledWith(INPUT);
+  });
+
+  it('skips the allowance check when the stream has no billing account', async () => {
+    const d = deps({ store: fakeStore([streamRow({ billing_owner_id: null })]) });
+    expect((await createStreamCredentialsHandler(d)(request())).status).toBe(200);
+    expect(d.store.getUsage).not.toHaveBeenCalled();
   });
 });

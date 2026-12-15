@@ -1,6 +1,6 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 
 import { StatusBadge } from '@/components/wricket/ui/StatusBadge';
@@ -12,12 +12,19 @@ import { CloudLiveTournament, liveMatchApi } from '@/lib/supabase/liveMatchApi';
 import { colors } from '@/lib/wricket/presentation/design';
 import { spacing } from '@/lib/theme/spacing';
 import { formatOver } from '@/lib/wricket/domain/scoring';
+import { applyCardFeedMessage, followMatchCards } from '@/lib/live/matchFeed';
+import { isLiveBroadcastEnabled } from '@/lib/live/matchFeedContract';
+
+/** Coalesces structural refreshes (new innings, status changes) into one list read. */
+const CARD_REFRESH_DEBOUNCE_MS = 500;
 
 export default function TournamentLivePage() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const [tournament, setTournament] = useState<CloudLiveTournament>();
   const [loading, setLoading] = useState(true);
+  const tournamentRef = useRef(tournament);
+  useEffect(() => { tournamentRef.current = tournament; }, [tournament]);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -29,6 +36,34 @@ export default function TournamentLivePage() {
   }, [id]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => liveMatchApi.subscribeList(() => void load()), [load]);
+  // Broadcast path: subscribeList only reports status changes, so follow the
+  // shown matches' topics for scores and apply them in place.
+  const broadcast = isLiveBroadcastEnabled();
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const matchIdsKey = useMemo(() => (tournament?.matches ?? []).map(match => match.id).join(','), [tournament]);
+  useEffect(() => {
+    if (!broadcast || !matchIdsKey) return;
+    const refresh = () => {
+      if (refreshTimer.current) return;
+      refreshTimer.current = setTimeout(() => { refreshTimer.current = undefined; void load(); }, CARD_REFRESH_DEBOUNCE_MS);
+    };
+    const stop = followMatchCards(matchIdsKey.split(','), {
+      onMessage: (matchId, message) => {
+        setTournament(current => current && {
+          ...current,
+          matches: current.matches.map(match => match.id === matchId ? applyCardFeedMessage(match, message).match : match),
+        });
+        const shown = tournamentRef.current?.matches.find(match => match.id === matchId);
+        if (shown && applyCardFeedMessage(shown, message).refresh) refresh();
+      },
+      onRefresh: refresh,
+    });
+    return () => {
+      stop();
+      if (refreshTimer.current) clearTimeout(refreshTimer.current);
+      refreshTimer.current = undefined;
+    };
+  }, [broadcast, load, matchIdsKey]);
 
   return (
     <Screen padded={false}>

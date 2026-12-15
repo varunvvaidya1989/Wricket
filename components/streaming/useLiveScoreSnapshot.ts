@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
-import { liveMatchApi } from '@/lib/supabase/liveMatchApi';
+import { isLiveBroadcastEnabled } from '@/lib/live/matchFeedContract';
+import { liveMatchApi, subscribeLiveMatchFeed } from '@/lib/supabase/liveMatchApi';
 import { spectatorHistory } from '@/lib/wricket/presentation/spectatorHistory';
 
 import { scoreBugSnapshot, type ScoreBugSnapshot } from './streamViewModel';
@@ -31,6 +32,18 @@ export function useLiveScoreSnapshot(matchId: string | undefined): ScoreBugSnaps
   useEffect(() => {
     setSnapshot(undefined);
     if (!matchId) return;
+    if (isLiveBroadcastEnabled()) {
+      // Broadcast path: one read, then the feed applies each ball (it also
+      // resyncs on reconnect and foreground). Errors keep the last score.
+      const feed = subscribeLiveMatchFeed(matchId, {
+        onUpdate: raw => {
+          if (!raw) return;
+          const next = scoreBugSnapshot({ ...raw, commentary: spectatorHistory(raw.commentary) });
+          setSnapshot(current => current?.key === next?.key ? current : next);
+        },
+      });
+      return () => feed.close();
+    }
     void load();
     const unsubscribe = liveMatchApi.subscribe(matchId, () => { void load(); });
     const appState = AppState.addEventListener('change', state => { if (state === 'active') void load(); });

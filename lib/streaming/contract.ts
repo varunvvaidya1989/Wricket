@@ -25,6 +25,24 @@ export interface MatchStream {
   startedAt?: string;
   endedAt?: string;
   createdAt: string;
+  /** Why the stream ended, once ENDED or FAILED. */
+  endReason?: StreamEndReason;
+}
+
+/**
+ * USER: the streamer or organiser (stream-end). ADMIN: platform kill switch.
+ * ALLOWANCE: monthly minutes used up (sweep). EXPIRED: abandoned, never
+ * connected, or past the maximum duration (sweep). PROVIDER: creation failed.
+ */
+export type StreamEndReason = 'USER' | 'ADMIN' | 'ALLOWANCE' | 'EXPIRED' | 'PROVIDER';
+
+/**
+ * Non-public streams need a signed, short-lived playback URL (scaling stage 1):
+ * their stored URLs do not play on their own. Ask stream-playback for one.
+ * Public streams keep plain URLs so the CDN can cache them for every viewer.
+ */
+export function requiresSignedPlayback(visibility: StreamVisibility): boolean {
+  return visibility !== 'PUBLIC';
 }
 
 /** Edge Function names. All require a signed-in user. */
@@ -33,11 +51,39 @@ export const STREAM_FUNCTIONS = {
   credentials: 'stream-credentials',
   end: 'stream-end',
   webhook: 'stream-webhook',
+  /** Signed playback URL for a non-public stream the caller may watch. */
+  playback: 'stream-playback',
+  /** Platform admin ends any stream (moderation kill switch). */
+  adminEnd: 'stream-admin-end',
 } as const;
 
 /** stream-create: the match's scorer or tournament organiser creates (idempotent per match). */
 export interface CreateStreamRequest { matchId: string; visibility: StreamVisibility }
-export interface CreateStreamResponse { stream: MatchStream }
+export interface CreateStreamResponse { stream: MatchStream; usage: StreamUsage }
+
+/**
+ * Streaming minutes allowance of the account that pays for the stream: the
+ * tournament's owner, or the match creator for a friendly. Calendar month, UTC.
+ */
+export interface StreamUsage {
+  allowanceMinutes: number;
+  usedMinutes: number;
+  remainingMinutes: number;
+  /** ISO time the allowance resets. */
+  periodEndsAt: string;
+}
+
+/** stream-playback: signed URL for a stream the caller may watch (RLS audience). */
+export interface StreamPlaybackRequest { streamId: string; kind: 'live' | 'replay' }
+export interface StreamPlaybackResponse { url: string; expiresAt: string }
+
+/** stream-admin-end: platform admins only. */
+export interface AdminEndStreamRequest { streamId: string; reason: string }
+export interface AdminEndStreamResponse { stream: MatchStream }
+
+/** Viewer reports: inserted straight into public.stream_reports under RLS. */
+export type StreamReportReason = 'INAPPROPRIATE' | 'NOT_CRICKET' | 'PRIVACY' | 'COPYRIGHT' | 'OTHER';
+export interface StreamReportInput { streamId: string; reason: StreamReportReason; details?: string }
 
 /**
  * stream-credentials: one-time RTMPS ingest details for the streaming phone.
@@ -51,7 +97,12 @@ export interface EndStreamRequest { streamId: string }
 export interface EndStreamResponse { stream: MatchStream }
 
 /** Error body returned by every stream function with a non-2xx status. */
-export interface StreamFunctionError { error: string; code: StreamErrorCode }
+export interface StreamFunctionError {
+  error: string;
+  code: StreamErrorCode;
+  /** Present with MINUTES_BUDGET_EXCEEDED, so the app can say when minutes reset. */
+  usage?: StreamUsage;
+}
 export type StreamErrorCode =
   | 'UNAUTHENTICATED'
   | 'FORBIDDEN'
@@ -59,7 +110,8 @@ export type StreamErrorCode =
   | 'INVALID_REQUEST'
   | 'ALREADY_ENDED'
   | 'PROVIDER_UNAVAILABLE'
-  | 'MINUTES_BUDGET_EXCEEDED';
+  | 'MINUTES_BUDGET_EXCEEDED'
+  | 'RATE_LIMITED';
 
 /**
  * Publisher quality profiles (plan §4). 4-second keyframes: Cloudflare ends ingest
@@ -90,6 +142,16 @@ export const QUALITY_PROFILES: Record<QualityProfileId, QualityProfile> = {
 export const STREAM_LIMITS = {
   maxDurationMinutes: 360,
   reconnectGraceSeconds: 60,
+  /** stream-create calls per user per rolling hour. */
+  createsPerUserPerHour: 10,
+  /** Default monthly allowance per paying account until plans exist (product to confirm). */
+  defaultMonthlyMinutes: 600,
+  /** Minutes a live stream may run past the allowance before the sweep ends it. */
+  budgetGraceMinutes: 5,
+  /** The streaming phone warns when this many minutes remain. */
+  lowBalanceWarningMinutes: 15,
+  /** Lifetime of a signed playback URL; the player asks again before it expires. */
+  playbackTokenMinutes: 240,
 } as const;
 
 /**

@@ -38,6 +38,7 @@
         "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_fJTEMeoW5pPTS2MFYSvRjA_GpRoFN2I",
         "EXPO_PUBLIC_ENABLE_NON_CRICKET_SPORTS": "true",
         "EXPO_PUBLIC_ENABLE_LIVE_VIDEO": "true",
+        "EXPO_PUBLIC_LIVE_BROADCAST": "true",
         "APP_VARIANT": "streaming-test"
       }
     },

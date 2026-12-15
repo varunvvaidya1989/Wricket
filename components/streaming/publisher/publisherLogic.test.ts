@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
+import type { AllowanceStatus } from '@/lib/streaming/publisherState';
+
 import {
+  RATE_LIMITED_MESSAGE,
+  allowanceLabel,
+  allowanceWarning,
+  budgetExceededMessage,
+  describeStreamFailure,
+  endedCopy,
+  failureTitle,
+  formatResetDate,
+  nextAllowanceReset,
   defaultVisibility,
   formatBitrate,
   formatClock,
@@ -81,5 +92,63 @@ describe('formatting and ids', () => {
     expect(formatBitrate(undefined)).toBe('—');
     expect(formatBitrate(850_000)).toBe('850 kbps');
     expect(formatBitrate(2_500_000)).toBe('2.5 Mbps');
+  });
+});
+
+describe('spend control copy', () => {
+  const now = Date.UTC(2026, 11, 14, 10);
+  const status = (over: Partial<AllowanceStatus>): AllowanceStatus => ({
+    minutesLeft: 42, low: false, exhausted: false, graceMinutesLeft: 5, periodEndsAt: '2027-01-01T00:00:00Z', ...over,
+  });
+
+  it('resets at the start of the next UTC month, also across the year end', () => {
+    expect(nextAllowanceReset(now).toISOString()).toBe('2027-01-01T00:00:00.000Z');
+    expect(nextAllowanceReset(Date.UTC(2027, 0, 31, 23, 59)).toISOString()).toBe('2027-02-01T00:00:00.000Z');
+  });
+
+  it('formats the reset date from periodEndsAt, falling back to the next month', () => {
+    expect(formatResetDate('2027-03-01T00:00:00Z', now)).toBe('1 March');
+    expect(formatResetDate(undefined, now)).toBe('1 January');
+    expect(formatResetDate('not a date', now)).toBe('1 January');
+  });
+
+  it('maps spend-control refusals to their own reason and friendly copy', () => {
+    expect(describeStreamFailure('MINUTES_BUDGET_EXCEEDED', 'raw', undefined, now)).toEqual({
+      error: 'This account has used its streaming minutes for this month. They reset on 1 January.',
+      reason: 'MINUTES_BUDGET_EXCEEDED',
+    });
+    expect(budgetExceededMessage('2027-02-01T00:00:00Z', now)).toContain('reset on 1 February');
+    expect(describeStreamFailure('RATE_LIMITED', 'raw', undefined, now)).toEqual({ error: RATE_LIMITED_MESSAGE, reason: 'RATE_LIMITED' });
+    expect(RATE_LIMITED_MESSAGE).toBe('Too many streams started in the last hour. Try again later.');
+  });
+
+  it('keeps other errors as they were', () => {
+    expect(describeStreamFailure('FORBIDDEN', 'You cannot stream this match.', undefined, now)).toEqual({ error: 'You cannot stream this match.' });
+    expect(describeStreamFailure(undefined, undefined, undefined, now)).toEqual({ error: 'Live video is unavailable. Please try again.' });
+  });
+
+  it('titles the failure card', () => {
+    expect(failureTitle('MINUTES_BUDGET_EXCEEDED', false)).toBe('NO STREAMING MINUTES LEFT');
+    expect(failureTitle('RATE_LIMITED', false)).toBe('TRY AGAIN LATER');
+    expect(failureTitle('ERROR', true)).toBe('STREAM STOPPED');
+    expect(failureTitle('CONNECT_FAILED', false)).toBe('COULD NOT START');
+  });
+
+  it('labels the remaining minutes and warns only when low', () => {
+    expect(allowanceLabel(status({}))).toBe('42 min left this month');
+    expect(allowanceWarning(undefined)).toBeUndefined();
+    expect(allowanceWarning(status({}))).toBeUndefined();
+    expect(allowanceWarning(status({ minutesLeft: 12, low: true }))).toBe('Only 12 min of streaming left this month.');
+    expect(allowanceWarning(status({ minutesLeft: 0, low: true, exhausted: true, graceMinutesLeft: 3 }))).toBe("This month's streaming minutes are used up. The stream stops in about 3 min.");
+    expect(allowanceWarning(status({ minutesLeft: 0, low: true, exhausted: true, graceMinutesLeft: 0 }))).toBe("This month's streaming minutes are used up. The stream will stop shortly.");
+  });
+
+  it('explains how the stream ended', () => {
+    expect(endedCopy('USER', undefined, now)).toEqual({ overline: 'STREAM ENDED' });
+    expect(endedCopy('MAX_DURATION', undefined, now)).toEqual({ overline: 'TIME LIMIT REACHED' });
+    expect(endedCopy('ALLOWANCE_EXHAUSTED', '2027-01-01T00:00:00Z', now).detail).toContain('They reset on 1 January.');
+    expect(endedCopy('ADMIN_ENDED', undefined, now)).toMatchObject({ overline: 'STOPPED BY SPORTSTAGE' });
+    expect(endedCopy('ORGANISER_ENDED', undefined, now)).toMatchObject({ overline: 'ENDED BY THE ORGANISER' });
+    expect(endedCopy('SERVER_ENDED', undefined, now).detail).toContain('time limit');
   });
 });

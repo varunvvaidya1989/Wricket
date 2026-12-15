@@ -1,4 +1,5 @@
-import type { StreamVisibility } from '@/lib/streaming/contract';
+import type { StreamErrorCode, StreamVisibility } from '@/lib/streaming/contract';
+import type { AllowanceStatus, PublisherEndReason, PublisherRejection } from '@/lib/streaming/publisherState';
 import type { HeatLevel } from '@/lib/streaming/qualitySelection';
 
 import type { PublisherEvent } from './types';
@@ -91,4 +92,90 @@ export function formatClock(totalSeconds: number): string {
 export function formatBitrate(bps: number | undefined): string {
   if (bps === undefined || !Number.isFinite(bps)) return '—';
   return bps >= 1_000_000 ? `${(bps / 1_000_000).toFixed(1)} Mbps` : `${Math.round(bps / 1_000)} kbps`;
+}
+
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** Start of the next calendar month, UTC: when the allowance resets (contract: calendar month, UTC). */
+export function nextAllowanceReset(now: number): Date {
+  const date = new Date(now);
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1));
+}
+
+/** "1 January" from the server's periodEndsAt, or the next month start when it is missing or invalid. */
+export function formatResetDate(periodEndsAt: string | undefined, now: number): string {
+  const parsed = periodEndsAt ? Date.parse(periodEndsAt) : Number.NaN;
+  const date = Number.isFinite(parsed) ? new Date(parsed) : nextAllowanceReset(now);
+  return `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]}`;
+}
+
+export function budgetExceededMessage(periodEndsAt: string | undefined, now: number): string {
+  return `This account has used its streaming minutes for this month. They reset on ${formatResetDate(periodEndsAt, now)}.`;
+}
+
+export const RATE_LIMITED_MESSAGE = 'Too many streams started in the last hour. Try again later.';
+
+export interface StreamFailure { error: string; reason?: PublisherRejection }
+
+/**
+ * A failed create/credentials call → the publisher's FAIL action fields.
+ * Spend-control refusals get their own reason and copy; anything else keeps
+ * the server's safe message (or a generic one).
+ */
+export function describeStreamFailure(
+  code: StreamErrorCode | 'UNKNOWN' | undefined,
+  message: string | undefined,
+  periodEndsAt: string | undefined,
+  now: number,
+): StreamFailure {
+  if (code === 'MINUTES_BUDGET_EXCEEDED') return { error: budgetExceededMessage(periodEndsAt, now), reason: 'MINUTES_BUDGET_EXCEEDED' };
+  if (code === 'RATE_LIMITED') return { error: RATE_LIMITED_MESSAGE, reason: 'RATE_LIMITED' };
+  return { error: message ?? 'Live video is unavailable. Please try again.' };
+}
+
+/** Overline for the failure card on the setup screen. */
+export function failureTitle(reason: PublisherEndReason | undefined, wasLive: boolean): string {
+  if (reason === 'MINUTES_BUDGET_EXCEEDED') return 'NO STREAMING MINUTES LEFT';
+  if (reason === 'RATE_LIMITED') return 'TRY AGAIN LATER';
+  return wasLive ? 'STREAM STOPPED' : 'COULD NOT START';
+}
+
+/** "42 min left this month" for the on-air top bar. */
+export function allowanceLabel(status: AllowanceStatus): string {
+  return `${status.minutesLeft} min left this month`;
+}
+
+/** Gold banner text when the allowance is low or spent; undefined otherwise. */
+export function allowanceWarning(status: AllowanceStatus | undefined): string | undefined {
+  if (!status?.low) return undefined;
+  if (!status.exhausted) return `Only ${status.minutesLeft} min of streaming left this month.`;
+  return status.graceMinutesLeft > 0
+    ? `This month's streaming minutes are used up. The stream stops in about ${status.graceMinutesLeft} min.`
+    : "This month's streaming minutes are used up. The stream will stop shortly.";
+}
+
+export interface EndedCopy { overline: string; detail?: string }
+
+/** Ended summary heading and explanation for each way a stream can end. */
+export function endedCopy(reason: PublisherEndReason | undefined, periodEndsAt: string | undefined, now: number): EndedCopy {
+  switch (reason) {
+    case 'MAX_DURATION':
+      return { overline: 'TIME LIMIT REACHED' };
+    case 'ALLOWANCE_EXHAUSTED':
+      return {
+        overline: 'STREAMING MINUTES USED UP',
+        detail: `SportStage stopped the stream because this account has used its streaming minutes for this month. They reset on ${formatResetDate(periodEndsAt, now)}.`,
+      };
+    case 'ADMIN_ENDED':
+      return { overline: 'STOPPED BY SPORTSTAGE', detail: 'A SportStage moderator stopped this stream. This phone has stopped streaming.' };
+    case 'ORGANISER_ENDED':
+      return { overline: 'ENDED BY THE ORGANISER', detail: 'The stream was ended from another device by the organiser or a scorer. This phone has stopped streaming.' };
+    case 'SERVER_ENDED':
+      return {
+        overline: 'ENDED BY THE SERVER',
+        detail: 'SportStage ended this stream on the server, for example because it reached the time limit or the connection was lost for too long. This phone has stopped streaming.',
+      };
+    default:
+      return { overline: 'STREAM ENDED' };
+  }
 }

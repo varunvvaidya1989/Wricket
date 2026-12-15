@@ -1,8 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
+import { STREAM_LIMITS, type StreamUsage } from './contract';
 import {
   PUBLISHER_TIMING,
+  allowanceStatus,
+  canRetry,
   createPublisherState,
+  followsServerRow,
+  isServerEnded,
+  remainingMinutesNow,
+  serverEndReason,
   isStreamActive,
   liveElapsedSeconds,
   needsProductionMode,
@@ -208,3 +215,160 @@ describe('publisher state machine: failures and profile changes', () => {
 function STREAM_GRACE_SECONDS(): number {
   return grace / 1_000;
 }
+
+const MIN = 60_000;
+const usage = (remainingMinutes: number): StreamUsage => ({
+  allowanceMinutes: 600, usedMinutes: 600 - remainingMinutes, remainingMinutes, periodEndsAt: '2027-01-01T00:00:00Z',
+});
+// Created at 500 ms (while CONNECTING), live from 1 s.
+const toLiveWithUsage = (remaining: number): PublisherAction[] => [
+  ...toReady, { type: 'GO_LIVE', at: 0 }, { type: 'USAGE', usage: usage(remaining), at: 500 }, { type: 'CONNECTED', at: 1_000 },
+];
+
+describe('spend controls: minutes allowance', () => {
+  it('stores the create response allowance while connecting and counts it down from going live', () => {
+    const live = run(toLiveWithUsage(42));
+    expect(live.usage).toEqual({ remainingMinutes: 42, periodEndsAt: '2027-01-01T00:00:00Z', receivedAt: 500 });
+    expect(remainingMinutesNow(live, 1_000)).toBe(42);
+    expect(allowanceStatus(live, 1_000 + 10 * MIN)).toMatchObject({ minutesLeft: 32, low: false, exhausted: false });
+    expect(allowanceStatus(live, 1_000 + 10 * MIN + 1)?.minutesLeft).toBe(31);
+  });
+
+  it('keeps counting through reconnects (the server bills from first live)', () => {
+    const reconnecting = run([...toLiveWithUsage(20), { type: 'CONNECTION_LOST', at: 2 * MIN, willRetry: true }]);
+    expect(allowanceStatus(reconnecting, 1_000 + 3 * MIN)?.minutesLeft).toBe(17);
+  });
+
+  it('does not count down before going live, or after the end', () => {
+    const connecting = run([...toReady, { type: 'GO_LIVE', at: 0 }, { type: 'USAGE', usage: usage(30), at: 500 }]);
+    expect(remainingMinutesNow(connecting, 10 * MIN)).toBe(30);
+    const ended = run([...toLiveWithUsage(30), { type: 'END', at: 1_000 + 5 * MIN }, { type: 'STOPPED', at: 1_000 + 5 * MIN }]);
+    expect(allowanceStatus(ended, 1_000 + 60 * MIN)?.minutesLeft).toBe(25);
+  });
+
+  it('warns at the low balance threshold, then counts down the grace once spent', () => {
+    const low = STREAM_LIMITS.lowBalanceWarningMinutes;
+    const live = run(toLiveWithUsage(low + 1));
+    expect(allowanceStatus(live, 1_000)?.low).toBe(false);
+    expect(allowanceStatus(live, 1_000 + MIN)).toMatchObject({ minutesLeft: low, low: true, exhausted: false });
+    const spent = allowanceStatus(live, 1_000 + (low + 1) * MIN);
+    expect(spent).toMatchObject({ minutesLeft: 0, low: true, exhausted: true, graceMinutesLeft: STREAM_LIMITS.budgetGraceMinutes });
+    expect(allowanceStatus(live, 1_000 + (low + 1 + STREAM_LIMITS.budgetGraceMinutes + 2) * MIN)?.graceMinutesLeft).toBe(0);
+  });
+
+  it('has no allowance until stream-create answered, and ignores usage outside an active stream', () => {
+    expect(allowanceStatus(run(toLive), 5_000)).toBeUndefined();
+    const ready = run(toReady);
+    expect(publisherReducer(ready, { type: 'USAGE', usage: usage(10), at: 0 })).toBe(ready);
+  });
+});
+
+describe('spend controls: refusals from stream-create / stream-credentials', () => {
+  const connecting = run([...toReady, { type: 'GO_LIVE', at: 0 }]);
+
+  it('fails with MINUTES_BUDGET_EXCEEDED and cannot be retried by hand', () => {
+    const failed = publisherReducer(connecting, { type: 'FAIL', error: 'Minutes used.', reason: 'MINUTES_BUDGET_EXCEEDED', at: 100 });
+    expect(failed).toMatchObject({ phase: 'FAILED', endReason: 'MINUTES_BUDGET_EXCEEDED', error: 'Minutes used.', retryPending: false });
+    expect(canRetry(failed)).toBe(false);
+    expect(shouldAttemptReconnect(failed, 999_999)).toBe(false);
+    expect(followsServerRow(failed)).toBe(false);
+  });
+
+  it('fails with RATE_LIMITED; only a manual retry is possible', () => {
+    const failed = publisherReducer(connecting, { type: 'FAIL', error: 'Too many.', reason: 'RATE_LIMITED', at: 100 });
+    expect(failed).toMatchObject({ phase: 'FAILED', endReason: 'RATE_LIMITED' });
+    expect(canRetry(failed)).toBe(true);
+    // Nothing moves on by itself: ticks and late events leave it failed.
+    expect(run([{ type: 'TICK', at: 10 * MIN }, { type: 'CONNECTED', at: 10 * MIN }], failed)).toEqual(failed);
+  });
+
+  it('plain failures stay retryable and default to ERROR', () => {
+    const failed = publisherReducer(connecting, { type: 'FAIL', error: 'Oops.', at: 100 });
+    expect(failed.endReason).toBe('ERROR');
+    expect(canRetry(failed)).toBe(true);
+    expect(canRetry(connecting)).toBe(false);
+  });
+});
+
+describe('server-ended streams', () => {
+  it('recognises only our own stream row once it is ENDED or FAILED', () => {
+    expect(isServerEnded({ id: 's1', status: 'ENDED' }, 's1')).toBe(true);
+    expect(isServerEnded({ id: 's1', status: 'FAILED' }, 's1')).toBe(true);
+    expect(isServerEnded({ id: 's1', status: 'LIVE' }, 's1')).toBe(false);
+    expect(isServerEnded({ id: 's1', status: 'RECONNECTING' }, 's1')).toBe(false);
+    expect(isServerEnded({ id: 's2', status: 'ENDED' }, 's1')).toBe(false);
+    expect(isServerEnded(undefined, 's1')).toBe(false);
+  });
+
+  it('follows the row while on air, and not after the streamer ends it', () => {
+    expect(followsServerRow(run(toReady))).toBe(false);
+    expect(followsServerRow(run([...toReady, { type: 'GO_LIVE', at: 0 }]))).toBe(true);
+    expect(followsServerRow(run(toLive))).toBe(true);
+    expect(followsServerRow(run([...toLive, { type: 'CONNECTION_LOST', at: 2_000, willRetry: true }]))).toBe(true);
+    expect(followsServerRow(run([...toLive, { type: 'END', at: 2_000 }]))).toBe(false);
+    expect(followsServerRow(run([...toLive, { type: 'FAIL', error: 'x', at: 2_000 }]))).toBe(true);
+  });
+
+  it('stops cleanly from LIVE: ENDING with the reason, then ENDED, never reconnecting', () => {
+    const ending = run([...toLive, { type: 'SERVER_ENDED', at: 5_000, reason: 'SERVER_ENDED' }]);
+    expect(ending).toMatchObject({ phase: 'ENDING', stopRequested: true, endReason: 'SERVER_ENDED' });
+    const ended = run([
+      { type: 'CONNECTION_LOST', at: 5_100, willRetry: false },
+      { type: 'CONNECTED', at: 5_200 },
+      { type: 'STOPPED', at: 5_300 },
+    ], ending);
+    expect(ended).toMatchObject({ phase: 'ENDED', endReason: 'SERVER_ENDED' });
+    expect(shouldAttemptReconnect(ended, 10_000)).toBe(false);
+    expect(publisherReducer(ended, { type: 'RESET' })).toBe(ended);
+  });
+
+  it('stops a reconnect loop against a closed input and cancels the pending retry', () => {
+    const reconnecting = run([...toLive, { type: 'CONNECTION_LOST', at: 2_000, willRetry: false }]);
+    expect(shouldAttemptReconnect(reconnecting, 3_000)).toBe(true);
+    const ending = publisherReducer(reconnecting, { type: 'SERVER_ENDED', at: 2_500, reason: 'ALLOWANCE_EXHAUSTED' });
+    expect(ending).toMatchObject({ phase: 'ENDING', endReason: 'ALLOWANCE_EXHAUSTED', retryPending: false });
+    expect(shouldAttemptReconnect(ending, 3_000)).toBe(false);
+  });
+
+  it('turns a drop that the server end caused into an explained ENDED summary', () => {
+    const failed = run([...toLive, { type: 'FAIL', error: 'The live video server refused this phone.', at: 4_000 }]);
+    const ended = publisherReducer(failed, { type: 'SERVER_ENDED', at: 6_000, reason: 'SERVER_ENDED' });
+    expect(ended).toMatchObject({ phase: 'ENDED', endReason: 'SERVER_ENDED', endedAt: 4_000, error: undefined, stopRequested: true });
+    expect(liveElapsedSeconds(ended, 99_999)).toBe(3);
+  });
+
+  it('ignores a server end after the streamer ended it, before going live, or after a refusal', () => {
+    const userEnding = run([...toLive, { type: 'END', at: 2_000 }]);
+    expect(publisherReducer(userEnding, { type: 'SERVER_ENDED', at: 2_100, reason: 'SERVER_ENDED' })).toBe(userEnding);
+    const ready = run(toReady);
+    expect(publisherReducer(ready, { type: 'SERVER_ENDED', at: 0, reason: 'SERVER_ENDED' })).toBe(ready);
+    const refused = run([...toReady, { type: 'GO_LIVE', at: 0 }, { type: 'FAIL', error: 'x', reason: 'RATE_LIMITED', at: 1 }]);
+    expect(publisherReducer(refused, { type: 'SERVER_ENDED', at: 2, reason: 'SERVER_ENDED' })).toBe(refused);
+    const neverLive = run([...toReady, { type: 'GO_LIVE', at: 0 }, { type: 'FAIL', error: 'x', at: 1 }]);
+    expect(publisherReducer(neverLive, { type: 'SERVER_ENDED', at: 2, reason: 'SERVER_ENDED' })).toBe(neverLive);
+  });
+
+  it('blames the allowance only when the local countdown says it is spent', () => {
+    const live = run(toLiveWithUsage(10));
+    expect(serverEndReason(live, 1_000 + 5 * MIN)).toBe('SERVER_ENDED');
+    expect(serverEndReason(live, 1_000 + 9 * MIN)).toBe('ALLOWANCE_EXHAUSTED');
+    expect(serverEndReason(live, 1_000 + 16 * MIN)).toBe('ALLOWANCE_EXHAUSTED');
+    expect(serverEndReason(run(toLive), 1_000 + 999 * MIN)).toBe('SERVER_ENDED');
+  });
+
+  it("prefers the row's endReason over the countdown", () => {
+    const plenty = run(toLiveWithUsage(500));
+    const spent = run(toLiveWithUsage(1));
+    expect(serverEndReason(plenty, 2_000, 'ALLOWANCE')).toBe('ALLOWANCE_EXHAUSTED');
+    expect(serverEndReason(spent, 1_000 + 10 * MIN, 'ADMIN')).toBe('ADMIN_ENDED');
+    expect(serverEndReason(spent, 1_000 + 10 * MIN, 'USER')).toBe('ORGANISER_ENDED');
+    expect(serverEndReason(spent, 1_000 + 10 * MIN, 'EXPIRED')).toBe('SERVER_ENDED');
+    expect(serverEndReason(spent, 1_000 + 10 * MIN, 'PROVIDER')).toBe('SERVER_ENDED');
+    expect(serverEndReason(spent, 1_000 + 10 * MIN, undefined)).toBe('ALLOWANCE_EXHAUSTED');
+  });
+
+  it('ends cleanly when the organiser ends it from another device', () => {
+    const ended = run([...toLive, { type: 'SERVER_ENDED', at: 5_000, reason: 'ORGANISER_ENDED' }, { type: 'STOPPED', at: 5_100 }]);
+    expect(ended).toMatchObject({ phase: 'ENDED', endReason: 'ORGANISER_ENDED' });
+  });
+});

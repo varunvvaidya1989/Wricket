@@ -3,6 +3,7 @@
 // eslint-disable-next-line import/no-unresolved
 import { createClient } from 'npm:@supabase/supabase-js@2.109.0';
 import { createCloudflareStream, readCloudflareConfig } from './cloudflare.mjs';
+import { createPlaybackSigner, readSigningConfig } from './signing.mjs';
 import { createStreamStore, createUserAuth } from './store.mjs';
 
 const getEnv = name => globalThis.Deno.env.get(name) ?? undefined;
@@ -47,4 +48,10 @@ export function readWebhookSecrets() {
     streamWebhookSecret: getEnv('CLOUDFLARE_STREAM_WEBHOOK_SECRET') || null,
     notificationWebhookSecret: getEnv('CLOUDFLARE_NOTIFICATIONS_WEBHOOK_SECRET') || null,
   };
+}
+
+/** stream-playback signer from CLOUDFLARE_STREAM_SIGNING_KEY_ID / CLOUDFLARE_STREAM_SIGNING_JWK, or null. */
+export function createSignerDeps() {
+  const config = readSigningConfig(getEnv);
+  return config ? createPlaybackSigner(config) : null;
 }

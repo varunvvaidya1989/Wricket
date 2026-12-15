@@ -1,3 +1,6 @@
+import { createMatchFeed, followTopic, type MatchFeed, type MatchFeedOptions } from '@/lib/live/matchFeed';
+import { isLiveBroadcastEnabled, LIVE_MATCHES_TOPIC, matchFeedTopic } from '@/lib/live/matchFeedContract';
+
 import { getSupabaseClient } from './client';
 
 export interface CloudLiveMatch {
@@ -274,6 +277,7 @@ export const liveMatchApi = {
   },
 
   subscribe(matchId: string, onChange: () => void, onError?: (message: string) => void) {
+    if (isLiveBroadcastEnabled()) return subscribeMatchTopic(matchId, onChange, onError);
     const client = getSupabaseClient();
     const instance = (globalWithChannelCounter[CHANNEL_COUNTER_KEY] ?? 0) + 1;
     globalWithChannelCounter[CHANNEL_COUNTER_KEY] = instance;
@@ -303,6 +307,7 @@ export const liveMatchApi = {
   },
 
   subscribeList(onChange: () => void) {
+    if (isLiveBroadcastEnabled()) return subscribeLiveMatchesTopic(onChange);
     const client = getSupabaseClient();
     const instance = (globalWithChannelCounter[CHANNEL_COUNTER_KEY] ?? 0) + 1;
     globalWithChannelCounter[CHANNEL_COUNTER_KEY] = instance;
@@ -347,6 +352,57 @@ export const liveMatchApi = {
     return () => { void client.removeChannel(channel); };
   },
 };
+
+/**
+ * Live score feed for one match (broadcast path, see lib/live/matchFeed.ts):
+ * one full read, then incremental updates. Only used when
+ * isLiveBroadcastEnabled(); callers keep `subscribe` otherwise.
+ */
+export function subscribeLiveMatchFeed(matchId: string, options: Omit<MatchFeedOptions, 'matchId' | 'load'>): MatchFeed {
+  return createMatchFeed({ ...options, matchId, load: id => liveMatchApi.get(id) });
+}
+
+const TOPIC_CHANGE_DEBOUNCE_MS = 250;
+const LIST_CHANGE_DEBOUNCE_MS = 500;
+
+/** Broadcast path of `subscribe`: same contract (onChange on join and on changes), one coalesced call per burst. */
+function subscribeMatchTopic(matchId: string, onChange: () => void, onError?: (message: string) => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = followTopic(matchFeedTopic(matchId), {
+    onMessage: () => {
+      if (timer) return;
+      timer = setTimeout(() => { timer = undefined; onChange(); }, TOPIC_CHANGE_DEBOUNCE_MS);
+    },
+    onStatus: (status, detail) => {
+      if (status === 'SUBSCRIBED') onChange();
+      if (status !== 'SUBSCRIBED') onError?.(detail.message ?? 'Live updates are temporarily unavailable');
+    },
+  });
+  return () => {
+    if (timer) clearTimeout(timer);
+    timer = undefined;
+    stop();
+  };
+}
+
+/** Broadcast path of `subscribeList`: status changes of public matches only, never balls. */
+function subscribeLiveMatchesTopic(onChange: () => void) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const changed = () => {
+    if (timer) return;
+    timer = setTimeout(() => { timer = undefined; onChange(); }, LIST_CHANGE_DEBOUNCE_MS);
+  };
+  const stop = followTopic(LIVE_MATCHES_TOPIC, {
+    onMessage: changed,
+    // After a drop, status changes may have been missed: reload once.
+    onStatus: (status, detail) => { if (status === 'SUBSCRIBED' && !detail.first) changed(); },
+  });
+  return () => {
+    if (timer) clearTimeout(timer);
+    timer = undefined;
+    stop();
+  };
+}
 
 function normalizeSquadRole(value: unknown): CloudMatchSquadPlayer['role'] {
   if (value === 'BAT' || value === 'BOWL' || value === 'WK') return value;
