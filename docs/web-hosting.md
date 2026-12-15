@@ -8,7 +8,7 @@ Hosting subdomain is `sportstageapp`; omit `--dev-domain` when deploying.
 
 15 December 2026. Production deployment **enzv14ojeh** at **https://sportstageapp.expo.app** turns **live video off** and keeps broadcast scores on (`EXPO_PUBLIC_LIVE_BROADCAST=true`, `EXPO_PUBLIC_ENABLE_LIVE_VIDEO` unset), from source `0f743e7`. Hosted entry bundle matches the export, SHA-256 `04847ca8b98f96e647c238ee54fcba36b4b2296dada76182d8e5adae5f8723b0`. Full gate: **1,376 tests / 200 files**. Rollback: **wf9ig05txb**.
 
-Live video is tested separately at **https://sportstageapp--live-video-test.expo.app** (deployment **fih8d0c2wm**, live video and broadcast scores on). Never deploy that export with `--prod`.
+Live video is tested separately at **https://sportstageapp--live-video-test.expo.app** (deployment **4w8ntmjw9o**, 15 December 2026, source `40796bb`, adds badminton live video; live video and broadcast scores on; entry bundle SHA-256 `03a56ecbba936009dd1c771fda9d5f8f12acd2f2f85c6fbab27fa1f499003e33` matches the hosted file; previous preview **fih8d0c2wm**). Never deploy that export with `--prod`.
 
 ## Previous streaming stage 1 deployment
 
