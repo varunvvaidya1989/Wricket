@@ -93,8 +93,17 @@ import {
   subscribeToCloudScoringSync,
   ensureCloudScoringAccess,
   isScoringAccessDenied,
+  countUnsentScoringEvents,
+  releaseScoringLease,
+  renewScoringLease,
+  takeOverScoring,
 } from '@/lib/supabase/cloudScoringApi';
 import { hydrateScoringMatch } from '@/lib/supabase/scoringHydration';
+import { leaveWithUnsentMessage, scoringLeaseBlockFrom, type ScoringLeaseBlock } from '@/lib/supabase/scoringHandover';
+import { ScoringHandoverPanel } from '@/components/wricket/scoring/ScoringHandoverPanel';
+
+/** How often an open scoring screen renews its lease (the server's lasts 2 minutes). */
+const LEASE_HEARTBEAT_MS = 30_000;
 
 interface LiveState {
   totalRuns: number;
@@ -190,19 +199,29 @@ export default function ScoreScreen() {
     pending: 0,
   });
   const scoringAccessBlocked = isScoringAccessDenied(cloudSync.error);
+  /** Another device holds this match, or took it after this phone scored. */
+  const [leaseBlock, setLeaseBlock] = useState<ScoringLeaseBlock | null>(null);
+  const [unsentHere, setUnsentHere] = useState(0);
+  const showLeaseBlock = useCallback(async (block: ScoringLeaseBlock) => {
+    setLeaseBlock(block);
+    if (id && isUuid(id)) setUnsentHere(await countUnsentScoringEvents(id).catch(() => 0));
+  }, [id]);
   const lastShownSyncErrorRef = useRef<string | null>(null);
   const lastFollowOnPromptRef = useRef<string | null>(null);
-  const confirmLeaveScoring = useCallback(() => {
+  const confirmLeaveScoring = useCallback(async () => {
     const leave = () => router.back();
+    // Unsent deliveries keep the lease on leave, so warn before scoring moves to another phone.
+    const unsent = id && isUuid(id) ? await countUnsentScoringEvents(id).catch(() => 0) : 0;
+    const message = leaveWithUnsentMessage(unsent);
     if (Platform.OS === 'web') {
-      if (globalThis.confirm('Leave scoring?\n\nYour recorded deliveries are saved and you can return from the Live tab.')) leave();
+      if (globalThis.confirm(`Leave scoring?\n\n${message}`)) leave();
       return;
     }
-    Alert.alert('Leave scoring?', 'Your recorded deliveries are saved and you can return from the Live tab.', [
+    Alert.alert('Leave scoring?', message, [
       { text: 'Stay', style: 'cancel' },
       { text: 'Leave', style: 'destructive', onPress: leave },
     ]);
-  }, [router]);
+  }, [id, router]);
 
   // score flash animation
   const scoreFlash = useSharedValue(0);
@@ -247,7 +266,10 @@ export default function ScoreScreen() {
       return;
     }
 
-    if (isUuid(m.id)) await ensureCloudScoringAccess(m.id);
+    if (isUuid(m.id)) {
+      await ensureCloudScoringAccess(m.id);
+      setLeaseBlock(null);
+    }
     const [a, b] = await Promise.all([getTeam(m.teamAId), getTeam(m.teamBId)]);
     if (!a || !b) throw new Error('One or both teams are missing from the local scoring cache.');
     setTeamA(a);
@@ -351,9 +373,11 @@ export default function ScoreScreen() {
       setBowlerOpen(true);
     }
     } catch (cause) {
-      setLoadError(cause instanceof Error ? cause.message : 'Could not restore this match.');
+      const block = scoringLeaseBlockFrom(cause);
+      if (block) await showLeaseBlock(block);
+      else setLoadError(cause instanceof Error ? cause.message : 'Could not restore this match.');
     }
-  }, [auth.loading, id, router]);
+  }, [auth.loading, id, router, showLeaseBlock]);
 
   const persistSession = useCallback(async (
     state: LiveState,
@@ -386,6 +410,28 @@ export default function ScoreScreen() {
     return subscribeToCloudScoringSync(id, setCloudSync);
   }, [id]);
   useEffect(() => {
+    if (cloudSync.block) void showLeaseBlock(cloudSync.block);
+  }, [cloudSync.block, showLeaseBlock]);
+  // Keep the lease while this screen is open, so other devices see the match as
+  // busy and this phone learns quickly if scoring was taken over.
+  const scoringOpen = Boolean(match && isUuid(match.id) && match.status !== 'COMPLETED' && match.status !== 'ABANDONED');
+  useEffect(() => {
+    if (!id || !isUuid(id) || !scoringOpen || leaseBlock) return;
+    const timer = setInterval(() => {
+      if (AppState.currentState !== 'active') return;
+      void renewScoringLease(id).then(block => { if (block) void showLeaseBlock(block); });
+    }, LEASE_HEARTBEAT_MS);
+    return () => clearInterval(timer);
+  }, [id, leaseBlock, scoringOpen, showLeaseBlock]);
+  // Leaving scoring frees the match for another device straight away (kept while
+  // deliveries are unsent, so they can still upload).
+  useEffect(() => {
+    if (!id || !isUuid(id)) return;
+    return () => { void releaseScoringLease(id); };
+  }, [id]);
+  useEffect(() => {
+    // A lease refusal has its own screen; no sync-failed dialog on top.
+    if (cloudSync.block) return;
     if (cloudSync.status !== 'ERROR' || !cloudSync.error) {
       if (cloudSync.status === 'LIVE') lastShownSyncErrorRef.current = null;
       return;
@@ -408,7 +454,7 @@ export default function ScoreScreen() {
         },
       ],
     );
-  }, [cloudSync.error, cloudSync.status, id]);
+  }, [cloudSync.block, cloudSync.error, cloudSync.status, id]);
   useEffect(() => {
     if (!id || !isUuid(id)) return;
     const subscription = AppState.addEventListener('change', state => {
@@ -419,7 +465,7 @@ export default function ScoreScreen() {
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      confirmLeaveScoring();
+      void confirmLeaveScoring();
       return true;
     });
     return () => sub.remove();
@@ -1038,6 +1084,30 @@ export default function ScoreScreen() {
     });
     return result.accepted && result.value;
   };
+
+  if (leaseBlock && id) {
+    return (
+      <Screen>
+        <Stack.Screen options={{ headerShown: false }} />
+        <ScoringHandoverPanel
+          block={leaseBlock}
+          pendingHere={unsentHere}
+          onTakeOver={async () => {
+            await takeOverScoring(id);
+            setLeaseBlock(null);
+            setUnsentHere(0);
+            await loadFromDb();
+          }}
+          onRetry={() => {
+            setLeaseBlock(null);
+            void loadFromDb().then(() => flushScoringEvents(id));
+          }}
+          onWatchLive={() => router.replace({ pathname: '/wricket/match/[id]/live', params: { id } })}
+          onBack={() => router.back()}
+        />
+      </Screen>
+    );
+  }
 
   if (match?.status === 'FOLLOW_ON_DECISION' && teamA && teamB) {
     const firstInnings = matchInnings.find(item => item.sequence === 1);

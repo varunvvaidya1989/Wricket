@@ -75,3 +75,14 @@ export async function markScoringEventFailed(
     clientEventId,
   );
 }
+
+/**
+ * Drops every unsent event of a match. Used when this device takes scoring
+ * back after another device scored: its queue was recorded on an out-of-date
+ * copy of the match and must not be uploaded. Returns how many were dropped.
+ */
+export async function discardPendingScoringEvents(matchId: string): Promise<number> {
+  const db = await getDb();
+  const result = await db.runAsync('DELETE FROM scoring_event_outbox WHERE match_id = ?', matchId);
+  return result.changes;
+}

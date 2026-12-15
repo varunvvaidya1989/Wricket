@@ -160,8 +160,10 @@ describe('streaming scale stage 1 migration (all migrations on PGlite)', () => {
     db = new PGlite({ extensions: { pg_trgm } });
     await db.exec(SUPABASE_STUBS + REALTIME_STUB);
     const files = migrationFiles();
-    expect(files.at(-1)).toBe(STAGE1);
-    await applyMigrations(db, files.filter(file => file !== STAGE1));
+    // Everything before stage 1, then the pre-stage-1 data, then stage 1 and any later migrations.
+    const stageIndex = files.indexOf(STAGE1);
+    expect(stageIndex).toBeGreaterThan(0);
+    await applyMigrations(db, files.slice(0, stageIndex));
     // Data that exists before stage 1 (to check the backfill).
     await db.exec(`
       insert into auth.users(id) values ('${owner}'), ('${organiser}'), ('${member}'), ('${stranger}'), ('${friendlyCreator}'), ('${admin}');
@@ -183,6 +185,7 @@ describe('streaming scale stage 1 migration (all migrations on PGlite)', () => {
         ('${legacyFailed}', '${privateMatch}', 'FAILED', 'TOURNAMENT', now()),
         ('${legacyLive}', '${friendly}', 'LIVE', 'PUBLIC', null);`);
     await db.exec(stage1Sql);
+    await applyMigrations(db, files.slice(stageIndex + 1));
   }, 180_000);
   afterAll(async () => { await db?.close(); });
   beforeEach(async () => {

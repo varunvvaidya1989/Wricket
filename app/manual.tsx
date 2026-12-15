@@ -118,6 +118,7 @@ const sections: ManualSection[] = [
       'Score not live: confirm the match was started, the competition is public, and the scorer has permission.',
       'Stale view: reopen the screen or use Refresh public snapshots from Competition → Manage.',
       'Offline issue: reconnect before handing scoring to another device so queued actions can synchronize.',
+      'Cricket scoring on another device: leave the scoring screen while online and the new device can start at once. If the scoring phone is lost or flat, a scorer or organiser can use Take over scoring; anything that phone recorded offline and never sent is not included.',
       'Clear device data only for corrupted local downloads. It does not delete cloud matches or your account.',
     ],
   },

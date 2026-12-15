@@ -3,6 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { getSupabaseClient } from './client';
 import {
+  discardPendingScoringEvents,
   enqueueScoringEvent,
   listPendingScoringEvents,
   markScoringEventFailed,
@@ -11,11 +12,15 @@ import {
 import type { PendingScoringEvent } from '@/lib/wricket/db/scoringEventOutbox';
 import { getTeam } from '@/lib/wricket/db/repo';
 import { fixturesApi } from './fixturesApi';
+import { hydrateScoringMatch } from './scoringHydration';
+import { ScoringLeaseBlockedError, scoringLeaseBlockFrom, type ScoringLeaseBlock } from './scoringHandover';
 
 const DEVICE_ID_KEY = 'wricket.scoring-device-id';
 const activeFlushes = new Map<string, Promise<void>>();
 const requestedFlushes = new Set<string>();
 const activeLeaseRequests = new Map<string, Promise<{ lease_token: string }>>();
+/** The lease token this device holds per match, for release. */
+const heldLeaseTokens = new Map<string, string>();
 const syncStates = new Map<string, CloudScoringSyncState>();
 const syncListeners = new Map<string, Set<(state: CloudScoringSyncState) => void>>();
 
@@ -23,6 +28,8 @@ export interface CloudScoringSyncState {
   status: 'PENDING' | 'SYNCING' | 'LIVE' | 'ERROR';
   pending: number;
   error?: string;
+  /** Set when uploads stopped because another device holds or took the match. */
+  block?: ScoringLeaseBlock;
 }
 
 export interface CloudBallPayload extends Record<string, unknown> {
@@ -46,7 +53,7 @@ export interface CloudBallPayload extends Record<string, unknown> {
 }
 
 export function isScoringAccessDenied(message?: string): boolean {
-  return Boolean(message && /not authori[sz]ed|another scorer|permission denied|scoring access/i.test(message));
+  return Boolean(message && /not authori[sz]ed|another scorer|moved to another device|permission denied|scoring access/i.test(message));
 }
 
 async function acquireScoringLease(matchId: string): Promise<{ lease_token: string }> {
@@ -56,13 +63,20 @@ async function acquireScoringLease(matchId: string): Promise<{ lease_token: stri
     const deviceId = await getDeviceId();
     const { data, error } = await getSupabaseClient().rpc('acquire_scoring_lease', { p_match_id: matchId, p_device_id: deviceId });
     if (error) {
-      if (isScoringAccessDenied(describeSupabaseError(error))) {
+      heldLeaseTokens.delete(matchId);
+      const block = scoringLeaseBlockFrom(error);
+      // An authoritative refusal also ends offline scoring on this device, so it
+      // cannot keep scoring offline while another device holds the match.
+      if (block || isScoringAccessDenied(describeSupabaseError(error))) {
         const { data } = await getSupabaseClient().auth.getSession();
         if (data.session) await AsyncStorage.removeItem(`wricket.scoring-access:${data.session.user.id}:${matchId}`);
       }
+      if (block) throw new ScoringLeaseBlockedError(block, describeSupabaseError(error));
       throw error;
     }
-    return data as { lease_token: string };
+    const lease = data as { lease_token: string };
+    heldLeaseTokens.set(matchId, lease.lease_token);
+    return lease;
   })().finally(() => activeLeaseRequests.delete(matchId));
   activeLeaseRequests.set(matchId,request);
   return request;
@@ -78,6 +92,7 @@ export async function ensureCloudScoringAccess(matchId: string): Promise<void> {
     await acquireScoringLease(matchId);
     await AsyncStorage.setItem(key,'1');
   } catch (cause) {
+    if (cause instanceof ScoringLeaseBlockedError) throw cause;
     const message = describeSupabaseError(cause);
     // Offline scoring is available only to the same account previously
     // authorised on this device. A server denial never uses the cached grant.
@@ -230,8 +245,73 @@ async function runFlush(matchId: string): Promise<void> {
       status: 'ERROR',
       pending: pending.length,
       error: describeSupabaseError(cause),
+      block: scoringLeaseBlockFrom(cause) ?? undefined,
     });
   }
+}
+
+/**
+ * Keeps this device's lease alive while the scoring screen is open, so another
+ * device sees the match as busy. Returns the block if this device lost the
+ * match; network problems are ignored (the lease simply runs out).
+ */
+export async function renewScoringLease(matchId: string): Promise<ScoringLeaseBlock | null> {
+  try {
+    await acquireScoringLease(matchId);
+    return null;
+  } catch (cause) {
+    const block = scoringLeaseBlockFrom(cause);
+    if (block) {
+      const pending = await listPendingScoringEvents(matchId);
+      setSyncState(matchId, { status: 'ERROR', pending: pending.length, error: describeSupabaseError(cause), block });
+    }
+    return block;
+  }
+}
+
+/**
+ * Frees the match for another device when this one leaves scoring. Only when
+ * every delivery has reached the server: otherwise the lease is kept so the
+ * unsent deliveries can still upload. Returns how many are still unsent.
+ */
+export async function releaseScoringLease(matchId: string): Promise<{ released: boolean; pending: number }> {
+  const pending = (await listPendingScoringEvents(matchId)).length;
+  const token = heldLeaseTokens.get(matchId);
+  if (pending > 0 || !token || activeFlushes.has(matchId)) return { released: false, pending };
+  heldLeaseTokens.delete(matchId);
+  try {
+    const { data, error } = await getSupabaseClient().rpc('release_scoring_lease', { p_match_id: matchId, p_lease_token: token });
+    return { released: !error && data === true, pending };
+  } catch {
+    // The lease runs out on its own within two minutes.
+    return { released: false, pending };
+  }
+}
+
+/** Deliveries on this device not yet on the server. */
+export async function countUnsentScoringEvents(matchId: string): Promise<number> {
+  return (await listPendingScoringEvents(matchId)).length;
+}
+
+/**
+ * Moves scoring to this device. Its own unsent deliveries are discarded (they
+ * were recorded on an out-of-date copy) and the match is reloaded from the
+ * server before scoring continues. Safe to retry if the reload fails.
+ */
+export async function takeOverScoring(matchId: string): Promise<{ previousHolderName?: string; discarded: number }> {
+  const { data: session, error: sessionError } = await getSupabaseClient().auth.getSession();
+  if (sessionError) throw sessionError;
+  if (!session.session) throw new Error('Sign in to take over scoring.');
+  const deviceId = await getDeviceId();
+  const { data, error } = await getSupabaseClient().rpc('take_over_scoring_lease', { p_match_id: matchId, p_device_id: deviceId });
+  if (error) throw new Error(describeSupabaseError(error));
+  const lease = data as { lease_token: string; previous_holder_name?: string | null };
+  heldLeaseTokens.set(matchId, lease.lease_token);
+  await AsyncStorage.setItem(`wricket.scoring-access:${session.session.user.id}:${matchId}`, '1');
+  const discarded = await discardPendingScoringEvents(matchId);
+  await hydrateScoringMatch(matchId);
+  setSyncState(matchId, { status: 'LIVE', pending: 0 });
+  return { previousHolderName: lease.previous_holder_name ?? undefined, discarded };
 }
 
 async function advanceCompletedTournament(matchId: string): Promise<void> {
