@@ -5,8 +5,11 @@ import {
   PROFILE_ORDER,
   QUALITY_RULES,
   allowedProfile,
+  YOUTUBE_ENCODER,
   connectionHealth,
   createQualityMonitor,
+  encoderProfile,
+  encoderSettingsFor,
   lowerProfile,
   observeBitrate,
   observeDrop,
@@ -238,5 +241,70 @@ describe('SMOOTH_60 on iOS (lead integration)', () => {
     expect(selectableProfiles('BADMINTON', 'WIFI', 'ios')).not.toContain('SMOOTH_60');
     expect(selectableProfiles('BADMINTON', 'WIFI', 'android')).toContain('SMOOTH_60');
     expect(allowedProfile('BADMINTON', 'WIFI', 'SMOOTH_60', 'ios')).toBe('STANDARD');
+  });
+});
+
+describe('encoder settings per provider', () => {
+  const ids = Object.keys(QUALITY_PROFILES) as QualityProfileId[];
+
+  it('leaves every profile unchanged for Cloudflare (4 s keyframes)', () => {
+    for (const id of ids) {
+      expect(encoderSettingsFor(QUALITY_PROFILES[id], 'CLOUDFLARE')).toEqual(QUALITY_PROFILES[id]);
+      expect(encoderSettingsFor(QUALITY_PROFILES[id], undefined)).toEqual(QUALITY_PROFILES[id]);
+      expect(QUALITY_PROFILES[id].keyframeIntervalSeconds).toBe(4);
+    }
+  });
+
+  it('uses 2 s keyframes on every YouTube profile', () => {
+    for (const id of ids) expect(encoderProfile(id, 'YOUTUBE').keyframeIntervalSeconds).toBe(2);
+  });
+
+  it('raises 720p profiles to the YouTube 3 Mbps minimum', () => {
+    const standard = encoderProfile('STANDARD', 'YOUTUBE');
+    expect(standard.videoBitrate).toBe(YOUTUBE_ENCODER.targetVideoBitrate720p);
+    expect(standard.minVideoBitrate).toBe(3_000_000);
+    expect(standard.maxVideoBitrate).toBeGreaterThanOrEqual(standard.videoBitrate);
+    expect(standard.width).toBe(1280);
+    expect(standard.id).toBe('STANDARD');
+    const smooth = encoderProfile('SMOOTH_60', 'YOUTUBE');
+    expect(smooth.videoBitrate).toBe(QUALITY_PROFILES.SMOOTH_60.videoBitrate);
+    expect(smooth.minVideoBitrate).toBe(3_000_000);
+    expect(smooth.fps).toBe(60);
+  });
+
+  it('keeps Data saver and Emergency bitrates as degraded fallbacks', () => {
+    for (const id of ['DATA_SAVER', 'EMERGENCY'] as const) {
+      const { keyframeIntervalSeconds, ...rest } = encoderProfile(id, 'YOUTUBE');
+      const { keyframeIntervalSeconds: original, ...base } = QUALITY_PROFILES[id];
+      expect(rest).toEqual(base);
+      expect(keyframeIntervalSeconds).toBeLessThan(original);
+    }
+  });
+
+  it('does not mutate the shared contract profiles', () => {
+    encoderProfile('STANDARD', 'YOUTUBE');
+    expect(QUALITY_PROFILES.STANDARD.videoBitrate).toBe(2_500_000);
+    expect(QUALITY_PROFILES.STANDARD.keyframeIntervalSeconds).toBe(4);
+  });
+
+  it('needs more upload for Standard on YouTube', () => {
+    const cloudflare = requiredUploadBps(QUALITY_PROFILES.STANDARD);
+    const youtube = requiredUploadBps(encoderProfile('STANDARD', 'YOUTUBE'));
+    expect(youtube).toBeGreaterThan(cloudflare);
+    expect(selectInitialProfile(cloudflare)).toBe('STANDARD');
+    expect(selectInitialProfile(cloudflare, 'YOUTUBE')).toBe('DATA_SAVER');
+    expect(selectInitialProfile(youtube, 'YOUTUBE')).toBe('STANDARD');
+  });
+
+  it('judges YouTube health and step-down against the 3 Mbps minimum', () => {
+    expect(connectionHealth('STANDARD', 2_800_000)).toBe('GOOD');
+    expect(connectionHealth('STANDARD', 2_800_000, false, 'YOUTUBE')).toBe('FAIR');
+    let state = createQualityMonitor('STANDARD');
+    state = observeBitrate(state, 2_800_000, 0, 'YOUTUBE').state;
+    const decision = observeBitrate(state, 2_800_000, QUALITY_RULES.lowBitrateMs, 'YOUTUBE');
+    expect(decision.stepDownTo).toBe('DATA_SAVER');
+    let cloudflare = createQualityMonitor('STANDARD');
+    cloudflare = observeBitrate(cloudflare, 2_800_000, 0).state;
+    expect(observeBitrate(cloudflare, 2_800_000, QUALITY_RULES.lowBitrateMs).stepDownTo).toBeUndefined();
   });
 });

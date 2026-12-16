@@ -242,10 +242,12 @@ describe('racquet-sport streaming migration (all migrations on PGlite)', () => {
     });
 
     it('leaves existing cricket rows and their audience untouched', async () => {
+      // Columns added by later migrations (e.g. the YouTube fields) are not part of the comparison.
+      const columnsBefore = Object.keys((cricketRowsBefore[0] ?? {}) as Record<string, unknown>);
       expect((await db.query('select * from public.match_streams order by id')).rows.map(row => {
         const { sport_scoring_match_id: link, ...rest } = row as Record<string, unknown>;
         expect(link).toBeNull();
-        return rest;
+        return Object.fromEntries(columnsBefore.map(column => [column, rest[column]]));
       })).toEqual(cricketRowsBefore);
       for (const persona of CRICKET_PERSONAS) expect(await visibleStreamIds(persona)).toEqual(cricketBefore[persona.name]);
       // Sanity: the cricket matrix is not trivially empty or full.

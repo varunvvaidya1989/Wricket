@@ -49,3 +49,12 @@ The first migration (`20261214100000_match_streams.sql`) is **applied to product
 | streaming-publisher | `components/streaming/publisher/**`, `lib/streaming/publisherState.ts`, `lib/streaming/qualitySelection.ts` (+ tests) |
 | streaming-tester | `lib/streaming/scale/**`, `scripts/streaming/**`, `docs/streaming/device-test-plan.md`, `docs/streaming/test-report.md` |
 | streaming-reviewer | `docs/streaming/review.md` |
+
+## YouTube streaming ownership ([requirements](youtube-streaming-requirements.md))
+
+| Owner | Files |
+|---|---|
+| Lead | `lib/streaming/contract.ts`, `lib/streaming/streamApi.ts`, `docs/streaming/youtube-streaming-requirements.md`, `package.json` dependencies |
+| streaming-backend | `supabase/migrations/20261217090000_youtube_streaming.sql` + `lib/streaming/youtube-migration.test.ts`; `supabase/functions/stream-*`, `_shared/streaming`, `_shared/youtube`, `youtube-connect`, `youtube-oauth-callback`; `docs/streaming/backend-setup.md` |
+| streaming-viewer | `components/streaming/YouTubePlayer.tsx` / `.web.tsx`, `components/streaming/youtubeEmbed.ts` (+ tests; not `youtubePlayer.ts`, which clashes with `YouTubePlayer.tsx` on case-insensitive file systems), `StreamPlayer.tsx`, `StreamScoreBug.tsx`, `app/badminton/match/[id]/watch.tsx` |
+| streaming-publisher | `components/streaming/publisher/**`, `components/streaming/youtube/**`, `lib/streaming/youtubeConnectionApi.ts`, `app/youtube-connected.tsx`, the card insertion in `app/account.tsx`; phase 2: the forked publisher package |

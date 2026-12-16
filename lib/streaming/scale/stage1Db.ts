@@ -187,6 +187,11 @@ class RestQuery implements PromiseLike<RestResult> {
   lt(column: string, value: unknown) { this.filters.push(p => `${ident(column)} < ${p(value)}`); return this; }
   gte(column: string, value: unknown) { this.filters.push(p => `${ident(column)} >= ${p(value)}`); return this; }
   is(column: string, value: null) { if (value !== null) throw new Error('is() supports null only'); this.filters.push(() => `${ident(column)} is null`); return this; }
+  not(column: string, operator: 'is', value: null) {
+    if (operator !== 'is' || value !== null) throw new Error('not() supports is null only');
+    this.filters.push(() => `${ident(column)} is not null`);
+    return this;
+  }
   in(column: string, values: readonly unknown[]) {
     this.filters.push(p => `${ident(column)}::text in (select jsonb_array_elements_text(${p(JSON.stringify(values.map(String)))}::jsonb))`);
     return this;

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://nitro.margelo.com/nitro.schema.json",
+  "cxxNamespace": ["rtmppublisher"],
+  "ios": {
+    "iosModuleName": "NitroRtmpPublisher"
+  },
+  "android": {
+    "androidNamespace": ["rtmppublisher"],
+    "androidCxxLibName": "NitroRtmpPublisher"
+  },
+  "autolinking": {
+    "RtmpPublisherView": {
+      "ios": {
+        "language": "swift",
+        "implementationClassName": "HybridRtmpPublisherView"
+      },
+      "android": {
+        "language": "kotlin",
+        "implementationClassName": "HybridRtmpPublisherView"
+      }
+    }
+  },
+  "ignorePaths": ["**/node_modules"]
+}

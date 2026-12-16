@@ -23,6 +23,12 @@ export type PublisherEvent =
   /** message is safe to show: it never contains the ingest URL or key. */
   | { type: 'error'; code: 'AUTH' | 'START' | 'UNKNOWN'; message: string };
 
+/**
+ * An image drawn into the video (the burned-in score). `path` is a local PNG
+ * (react-native-view-shot tmpfile); x/y/width/height are % of the frame.
+ */
+export interface PublisherOverlay { path: string; x: number; y: number; width: number; height: number }
+
 export interface PublisherHandle {
   start(ingest: PublisherIngest, profile: QualityProfile): void;
   /** Restart with the ingest from the last start() (after the library gave up retrying). */
@@ -33,6 +39,9 @@ export interface PublisherHandle {
   stop(): void;
   setMuted(muted: boolean): void;
   switchCamera(): void;
+  /** Draw (or replace) the overlay. No-op where unsupported (see onOverlaySupport). */
+  setOverlay(overlay: PublisherOverlay): void;
+  clearOverlay(): void;
 }
 
 export interface PublisherProps {
@@ -41,6 +50,11 @@ export interface PublisherProps {
   onEvent: (event: PublisherEvent) => void;
   /** Android foreground-service notification text while live. */
   notificationText?: string;
+  /**
+   * Called once the camera view is ready: whether this phone can draw an image
+   * into the video (Android with the forked publisher; iOS not yet).
+   */
+  onOverlaySupport?: (supported: boolean) => void;
   style?: StyleProp<ViewStyle>;
 }
 

@@ -25,6 +25,9 @@ export function createStreamPlaybackHandler(deps) {
     const stream = await deps.store.getStream(streamId);
     if (!stream) return fail('NOT_FOUND', 'Stream not found.');
 
+    // YouTube streams play in the YouTube player (MatchStream.youtube), never over HLS.
+    if (stream.provider === 'YOUTUBE') return fail('INVALID_REQUEST', 'This stream plays on YouTube.');
+
     let uid;
     if (kind === 'live') {
       if (!isActiveStatus(stream.status)) return fail('ALREADY_ENDED', 'This stream has ended.');

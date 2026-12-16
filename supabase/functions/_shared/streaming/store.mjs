@@ -1,5 +1,13 @@
 import { ACTIVE_STREAM_STATUSES, STREAM_ROW_COLUMNS, matchColumnFor } from './constants.mjs';
 
+/** The database refused a write because the SportStage YouTube channel is at its cap (SQLSTATE YTCAP). */
+export class FallbackFullError extends Error {
+  constructor() {
+    super('SportStage YouTube channel is full');
+    this.name = 'FallbackFullError';
+  }
+}
+
 export class StoreError extends Error {
   constructor(operation) {
     super(`match_streams ${operation} failed`);
@@ -94,10 +102,51 @@ export function createStreamStore(client) {
       return (rows ?? []).map(row => (typeof row === 'string' ? row : row?.list_over_budget_streams)).filter(Boolean);
     },
 
+    /** Active streams on the SportStage YouTube channel (stream-create's fallback cap). */
+    async countActiveYouTubeFallbackStreams() {
+      const { count, error } = await streams().select('id', { count: 'exact', head: true })
+        .eq('provider', 'YOUTUBE').eq('youtube_channel_kind', 'SPORTSTAGE').in('status', ACTIVE_STREAM_STATUSES);
+      if (error) throw new StoreError('fallback count');
+      return count ?? 0;
+    },
+
+    /** Active YouTube streams with a broadcast (stream-sweep reads their YouTube status). */
+    listActiveYouTubeStreams: async limit => (await single('youtube read', streams().select(STREAM_ROW_COLUMNS)
+      .eq('provider', 'YOUTUBE').in('status', ACTIVE_STREAM_STATUSES).not('youtube_video_id', 'is', null)
+      .order('created_at', { ascending: true }).limit(limit))) ?? [],
+
+    /** Active YouTube streams on one organiser connection (youtube-connect disconnect ends them). */
+    listActiveStreamsForConnection: async connectionId => (await single('connection streams read', streams().select(STREAM_ROW_COLUMNS)
+      .eq('provider', 'YOUTUBE').eq('youtube_connection_id', connectionId).in('status', ACTIVE_STREAM_STATUSES))) ?? [],
+
+    /**
+     * Names for a YouTube title: cricket team names and tournament; for racquet
+     * sports the sport and competition only (sides are players: never named).
+     */
+    async getStreamTitleParts(matchId, sport = 'CRICKET') {
+      if (sport === 'CRICKET') {
+        const match = await single('title read', client.from('matches').select('team_a_id, team_b_id, tournament_id').eq('id', matchId).maybeSingle());
+        if (!match) return null;
+        const teamIds = [match.team_a_id, match.team_b_id].filter(Boolean);
+        const teams = teamIds.length ? await single('title read', client.from('teams').select('id, name').in('id', teamIds)) : [];
+        const tournament = match.tournament_id
+          ? await single('title read', client.from('tournaments').select('name').eq('id', match.tournament_id).maybeSingle()) : null;
+        const nameOf = teamId => (teams ?? []).find(team => team.id === teamId)?.name ?? null;
+        return { sides: [nameOf(match.team_a_id), nameOf(match.team_b_id)], competition: tournament?.name ?? null, sportName: 'Cricket' };
+      }
+      const match = await single('title read', client.from('sport_scoring_matches').select('sport_id, competition_id').eq('id', matchId).maybeSingle());
+      if (!match) return null;
+      const sportRow = await single('title read', client.from('sports').select('name').eq('id', match.sport_id).maybeSingle());
+      const competition = match.competition_id
+        ? await single('title read', client.from('sport_competitions').select('name').eq('id', match.competition_id).maybeSingle()) : null;
+      return { sides: null, competition: competition?.name ?? null, sportName: sportRow?.name ?? null };
+    },
+
     /** Returns null when the match already has an active stream or an uncleared takedown. */
     async insertStream(row) {
       const { data, error } = await streams().insert(row).select(STREAM_ROW_COLUMNS).single();
       if (error?.code === '23505') return null;
+      if (error?.code === 'YTCAP') throw new FallbackFullError();
       if (error) throw new StoreError('insert');
       return data;
     },
@@ -106,11 +155,15 @@ export function createStreamStore(client) {
      * Conditional update. Returns the updated row, or null when the guard did
      * not match (lost race / already ended).
      */
-    updateStream(id, patch, { statuses, inputMissing = false } = {}) {
+    async updateStream(id, patch, { statuses, inputMissing = false, videoMissing = false } = {}) {
       let query = streams().update(patch).eq('id', id);
       if (statuses) query = query.in('status', statuses);
       if (inputMissing) query = query.is('provider_input_id', null);
-      return single('update', query.select(STREAM_ROW_COLUMNS).maybeSingle());
+      if (videoMissing) query = query.is('youtube_video_id', null);
+      const { data, error } = await query.select(STREAM_ROW_COLUMNS).maybeSingle();
+      if (error?.code === 'YTCAP') throw new FallbackFullError();
+      if (error) throw new StoreError('update');
+      return data ?? null;
     },
   };
 }

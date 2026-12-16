@@ -16,6 +16,8 @@ const STATUS_BY_CODE = Object.freeze({
   MINUTES_BUDGET_EXCEEDED: 429,
   RATE_LIMITED: 429,
   SPORT_NOT_AVAILABLE: 400,
+  // A refusal, not an outage: blocked channel, fallback off or full, YouTube not configured.
+  YOUTUBE_UNAVAILABLE: 409,
 });
 
 export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -103,9 +105,18 @@ export function isPastGrace(usage) {
   return usage.usedMinutes > usage.allowanceMinutes + STREAM_LIMITS.budgetGraceMinutes;
 }
 
-/** Row -> contract MatchStream. Only client-safe fields. */
+/** YouTube watch page of a video id (contract YouTubeStreamInfo.watchUrl; also the replay of a YouTube stream). */
+export function youtubeWatchUrl(videoId) {
+  return `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+}
+
+/**
+ * Row -> contract MatchStream. Only client-safe fields. Cloudflare rows keep
+ * exactly their original keys (plus burnedInScore only when set); YouTube rows
+ * add provider and youtube (never youtube_stream_id or the connection).
+ */
 export function toMatchStream(row) {
-  return {
+  const stream = {
     id: row.id,
     matchId: streamMatchId(row),
     sport: row.sport,
@@ -118,4 +129,18 @@ export function toMatchStream(row) {
     createdAt: row.created_at,
     endReason: row.end_reason ?? undefined,
   };
+  if (row.burned_in_score) stream.burnedInScore = true;
+  if (row.provider !== 'YOUTUBE') return stream;
+  stream.provider = 'YOUTUBE';
+  if (row.youtube_video_id) {
+    stream.youtube = {
+      videoId: row.youtube_video_id,
+      channelKind: row.youtube_channel_kind ?? 'SPORTSTAGE',
+      ...(row.youtube_channel_title ? { channelTitle: row.youtube_channel_title } : {}),
+      embeddable: row.youtube_embeddable !== false,
+      watchUrl: youtubeWatchUrl(row.youtube_video_id),
+      latency: row.youtube_latency ?? 'low',
+    };
+  }
+  return stream;
 }

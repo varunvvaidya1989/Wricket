@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useNavigation, usePreventRemove } from '@react-navigation/native';
 import { useRouter, type Href } from 'expo-router';
@@ -12,7 +12,7 @@ import { Card } from '@/components/wricket/ui/Card';
 import { DesignIcon } from '@/components/wricket/ui/DesignIcon';
 import { Text } from '@/components/wricket/ui/Text';
 import { WricketHeader } from '@/components/wricket/ui/WricketHeader';
-import { QUALITY_PROFILES, type MatchStream, type QualityProfileId, type StreamSport, type StreamVisibility } from '@/lib/streaming/contract';
+import { QUALITY_PROFILES, type MatchStream, type QualityProfileId, type StreamProvider, type StreamSport, type StreamVisibility, type YouTubeConnection } from '@/lib/streaming/contract';
 import {
   PUBLISHER_TIMING,
   allowanceStatus,
@@ -33,6 +33,7 @@ import {
   allowedProfile,
   connectionHealth,
   createQualityMonitor,
+  encoderProfile,
   observeBitrate,
   observeConnected,
   observeDrop,
@@ -45,6 +46,7 @@ import {
   type QualityDecision,
 } from '@/lib/streaming/qualitySelection';
 import { StreamApiError, streamApi } from '@/lib/streaming/streamApi';
+import { youtubeConnectionApi } from '@/lib/streaming/youtubeConnectionApi';
 import { getMatch } from '@/lib/wricket/db/repo';
 import { colors } from '@/lib/wricket/presentation/design';
 
@@ -71,6 +73,22 @@ import {
 } from './publisherLogic';
 import { loadSportMatchAudience } from './sportMatchAudience';
 import type { PublisherEvent, PublisherHandle, PublisherPermissions } from './types';
+import { YouTubeGoLiveSection } from './YouTubeGoLiveSection';
+import {
+  DEFAULT_YOUTUBE_CHOICE,
+  YOUTUBE_ENCODER_NOTE,
+  buildCreateRequest,
+  createdProvider,
+  membersOnlyVisibility,
+  requestedProvider,
+  youtubeDestination,
+  youtubeLiveNotice,
+  youtubeSetupMissing,
+  type YouTubeChoice,
+} from './youtubeGoLive';
+import { BurnInOverlay } from '@/components/streaming/burnIn/BurnInOverlay';
+import { burnInLabels } from '@/components/streaming/burnIn/burnInLabels';
+import { BURN_IN_DEFAULT_ON, BURN_IN_DETAIL, BURN_IN_TITLE, burnInActive, burnInOffered } from '@/components/streaming/burnIn/burnInSetting';
 import { RacquetScoreBug } from '@/components/streaming/RacquetScoreBug';
 import { StreamScoreBug } from '@/components/streaming/StreamScoreBug';
 import { useLiveScoreSnapshot } from '@/components/streaming/useLiveScoreSnapshot';
@@ -152,12 +170,48 @@ function GoLiveFlow({ matchId, sport }: { matchId: string; sport: StreamSport })
   const [endError, setEndError] = useState<string>();
   const serverClosed = useRef(false);
   const endInFlight = useRef<Promise<boolean> | null>(null);
+  // YouTube (PUBLIC audiences only). The streamer's own connection is a hint
+  // for the destination; the server decides and may refuse (YOUTUBE_UNAVAILABLE).
+  const [youtubeConnection, setYouTubeConnection] = useState<YouTubeConnection>();
+  const [youtubeChoice, setYouTubeChoice] = useState<YouTubeChoice>(DEFAULT_YOUTUBE_CHOICE);
+  const [youtubeRefused, setYouTubeRefused] = useState(false);
+  // Provider of the created stream: drives the encoder (YouTube: 2 s keyframes, 3 Mbps at 720p).
+  const [liveProvider, setLiveProvider] = useState<StreamProvider>();
+  const providerRef = useRef<StreamProvider>('CLOUDFLARE');
 
   useEffect(() => { stateRef.current = state; }, [state]);
+
+  // status() (youtube-connect) carries serviceAvailable/fallbackAvailable; the RPC cannot.
+  useEffect(() => {
+    let active = true;
+    void youtubeConnectionApi.status()
+      .then(connection => { if (active) setYouTubeConnection(connection); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+  const youtubeTarget = youtubeDestination(youtubeConnection);
+  const provider = requestedProvider(visibility, youtubeChoice, youtubeTarget);
+  const encodeProvider = liveProvider ?? provider;
+  useEffect(() => { providerRef.current = encodeProvider; }, [encodeProvider]);
+  const membersOnly = membersOnlyVisibility(audienceOptions);
+  const switchToMembersOnly = membersOnly ? () => {
+    setVisibility(membersOnly);
+    setYouTubeRefused(false);
+    if (stateRef.current.phase === 'FAILED') dispatch({ type: 'RESET' });
+  } : undefined;
   // Scored on another phone; shown over the camera so the streamer sees what viewers see.
   const score = useLiveScoreSnapshot(cricket ? matchId : undefined);
   const racquetScore = useRacquetScoreSnapshot(cricket ? undefined : matchId, sport).score;
   const hasScore = Boolean(cricket ? score : racquetScore);
+  // Phase 2: score drawn into the video (Android + forked publisher). Team/side names only.
+  const [overlaySupport, setOverlaySupport] = useState<boolean>();
+  const [burnInChoice, setBurnInChoice] = useState(BURN_IN_DEFAULT_ON);
+  const burnIn = burnInActive(Platform.OS, overlaySupport, burnInChoice);
+  const burnInContent = useMemo(() => {
+    if (cricket) return score ? burnInLabels({ kind: 'CRICKET', snapshot: score }) : undefined;
+    return racquetScore ? burnInLabels({ kind: 'RACQUET', snapshot: racquetScore }) : undefined;
+  }, [cricket, score, racquetScore]);
+  const overlayTarget = useCallback(() => publisher.current, []);
 
   useEffect(() => {
     let active = true;
@@ -327,7 +381,7 @@ function GoLiveFlow({ matchId, sport }: { matchId: string; sport: StreamSport })
   const applyDecision = useCallback((decision: QualityDecision) => {
     quality.current = decision.state;
     if (!decision.stepDownTo) return;
-    const profile = QUALITY_PROFILES[decision.stepDownTo];
+    const profile = encoderProfile(decision.stepDownTo, providerRef.current);
     publisher.current?.applyProfile(profile);
     dispatch({ type: 'PROFILE_CHANGED', profileId: profile.id });
     setNotice(`Switched to ${profile.label} to keep the stream going.`);
@@ -354,7 +408,7 @@ function GoLiveFlow({ matchId, sport }: { matchId: string; sport: StreamSport })
         return;
       case 'bitrate':
         setBitrate(event.bps);
-        if (onAir) applyDecision(observeBitrate(quality.current, event.bps, at));
+        if (onAir) applyDecision(observeBitrate(quality.current, event.bps, at, providerRef.current));
         return;
       case 'heat':
         setHeat(event.level);
@@ -386,11 +440,19 @@ function GoLiveFlow({ matchId, sport }: { matchId: string; sport: StreamSport })
     dispatch({ type: 'GO_LIVE', at });
     setNow(at);
     setNotice(undefined);
+    setYouTubeRefused(false);
+    setLiveProvider(undefined);
     quality.current = createQualityMonitor(state.profileId);
     try {
-      // Cricket requests stay exactly as before (the server defaults sport to CRICKET).
-      const { stream: created, usage } = await streamApi.create(cricket ? { matchId, visibility } : { matchId, visibility, sport });
+      // Without YouTube, requests stay exactly as before (cricket omits sport).
+      const request = buildCreateRequest({ matchId, sport, visibility, provider, choice: youtubeChoice, burnedInScore: burnIn });
+      const { stream: created, usage } = await streamApi.create(request);
       stream.current = created;
+      const usedProvider = createdProvider(created);
+      providerRef.current = usedProvider;
+      setLiveProvider(usedProvider);
+      const youtubeNotice = youtubeLiveNotice(created);
+      if (youtubeNotice) setNotice(youtubeNotice);
       serverClosed.current = false;
       setStreamOpen(true);
       if (usage) dispatch({ type: 'USAGE', usage, at: Date.now() });
@@ -402,9 +464,11 @@ function GoLiveFlow({ matchId, sport }: { matchId: string; sport: StreamSport })
       // Credentials stay in this scope and the publisher's memory only.
       const credentials = await streamApi.credentials(created.id);
       if (stateRef.current.phase !== 'CONNECTING') return;
-      publisher.current?.start({ rtmpsUrl: credentials.rtmpsUrl, streamKey: credentials.streamKey }, QUALITY_PROFILES[state.profileId]);
+      publisher.current?.start({ rtmpsUrl: credentials.rtmpsUrl, streamKey: credentials.streamKey }, encoderProfile(state.profileId, usedProvider));
     } catch (error) {
       // Spend-control refusals fail with their own reason; nothing retries them automatically.
+      // YouTube refusals show the server's message, with a members-only alternative.
+      if (error instanceof StreamApiError && error.code === 'YOUTUBE_UNAVAILABLE') setYouTubeRefused(true);
       const failure = streamFailure(error, stateRef.current.usage?.periodEndsAt);
       dispatch({ type: 'FAIL', error: failure.error, reason: failure.reason, at: Date.now() });
     }
@@ -441,7 +505,7 @@ function GoLiveFlow({ matchId, sport }: { matchId: string; sport: StreamSport })
   };
 
   if (state.phase === 'ENDED') {
-    return <EndedSummary seconds={liveElapsedSeconds(state, now)} reason={state.endReason} periodEndsAt={state.usage?.periodEndsAt} profileId={state.profileId} endError={endError} streamOpen={streamOpen} onRetryEnd={retryEnd} onDone={leave} />;
+    return <EndedSummary youtube={liveProvider === 'YOUTUBE'} seconds={liveElapsedSeconds(state, now)} reason={state.endReason} periodEndsAt={state.usage?.periodEndsAt} profileId={state.profileId} endError={endError} streamOpen={streamOpen} onRetryEnd={retryEnd} onDone={leave} />;
   }
 
   const allowance = allowanceStatus(state, now);
@@ -449,12 +513,14 @@ function GoLiveFlow({ matchId, sport }: { matchId: string; sport: StreamSport })
 
   if (production) {
     const live = state.phase === 'LIVE' || state.phase === 'RECONNECTING';
-    const health = HEALTH[connectionHealth(state.profileId, bitrate, state.phase === 'RECONNECTING')];
+    const health = HEALTH[connectionHealth(state.profileId, bitrate, state.phase === 'RECONNECTING', encodeProvider)];
     return <View style={styles.production}>
       <StatusBar hidden />
-      <Publisher ref={publisher} profile={QUALITY_PROFILES[state.profileId]} onEvent={onPublisherEvent} style={StyleSheet.absoluteFill} />
-      {cricket && score ? <StreamScoreBug snapshot={score} /> : null}
-      {!cricket && racquetScore ? <View style={styles.racquetBug} pointerEvents="none"><RacquetScoreBug score={racquetScore} /></View> : null}
+      <Publisher ref={publisher} profile={encoderProfile(state.profileId, encodeProvider)} onEvent={onPublisherEvent} onOverlaySupport={setOverlaySupport} style={StyleSheet.absoluteFill} />
+      <BurnInOverlay labels={burnInContent} active={burnIn} target={overlayTarget} />
+      {/* With burn-in the bar is in the camera preview itself, so the React bar is hidden. */}
+      {!burnIn && cricket && score ? <StreamScoreBug snapshot={score} /> : null}
+      {!burnIn && !cricket && racquetScore ? <View style={styles.racquetBug} pointerEvents="none"><RacquetScoreBug score={racquetScore} /></View> : null}
       <SafeAreaView style={styles.overlay} edges={['top', 'bottom', 'left', 'right']} pointerEvents="box-none">
         <View style={styles.topBar} pointerEvents="box-none">
           {live ? <View style={styles.liveBadge}><Text variant="overline" style={{ color: '#fff' }}>LIVE</Text><Text variant="mono" style={{ color: '#fff' }}>{formatClock(liveElapsedSeconds(state, now))}</Text></View>
@@ -487,6 +553,7 @@ function GoLiveFlow({ matchId, sport }: { matchId: string; sport: StreamSport })
   }
 
   const wasLive = state.phase === 'FAILED' && state.liveSince !== undefined;
+  const youtubeMissing = youtubeSetupMissing(provider, youtubeChoice);
   const checking = state.phase === 'CHECKING';
   return <SafeAreaView style={styles.page} edges={['top', 'left', 'right']}>
     {cricket ? <WricketHeader title="Go live" onBack={() => router.back()} /> : <WricketHeader title="Go live" backTo={backPath as Href} onBack={leave} />}
@@ -502,7 +569,8 @@ function GoLiveFlow({ matchId, sport }: { matchId: string; sport: StreamSport })
         <Text style={{ marginTop: 8 }}>{state.error}</Text>
         {endError ? <Text tone="danger" style={{ marginTop: 8 }}>{endError}</Text> : null}
         <View style={[styles.row, { marginTop: 14 }]}>
-          {canRetry(state) ? <Button title="Try again" onPress={() => dispatch({ type: 'RESET' })} /> : null}
+          {canRetry(state) ? <Button title="Try again" onPress={() => { setYouTubeRefused(false); setLiveProvider(undefined); dispatch({ type: 'RESET' }); }} /> : null}
+          {youtubeRefused && !streamOpen && switchToMembersOnly ? <Button title="Stream to members only" variant="secondary" onPress={switchToMembersOnly} /> : null}
           {streamOpen ? <Button title="End stream" variant="secondary" onPress={retryEnd} /> : null}
         </View>
       </Card> : null}
@@ -512,6 +580,8 @@ function GoLiveFlow({ matchId, sport }: { matchId: string; sport: StreamSport })
           : audienceOptions.map(option => <Choice key={option.value} title={option.title} detail={option.detail} selected={visibility === option.value} onPress={() => setVisibility(option.value)} />)}
       </Section>
 
+      {visibility === 'PUBLIC' && audienceOptions !== undefined ? <YouTubeGoLiveSection destination={youtubeTarget} choice={youtubeChoice} onChange={setYouTubeChoice} onMembersOnly={switchToMembersOnly} /> : null}
+
       {tips.length ? <Section title="Set up the camera">
         {tips.map(tip => <Check key={tip} title={tip} />)}
       </Section> : null}
@@ -519,6 +589,11 @@ function GoLiveFlow({ matchId, sport }: { matchId: string; sport: StreamSport })
       <Section title="Quality">
         {qualityChoices.map(id => <Choice key={id} title={QUALITY_PROFILES[id].label} detail={qualityDetail(id)} selected={state.profileId === id} onPress={() => chooseProfile(id)} />)}
         {state.profileId === 'SMOOTH_60' ? <Text variant="caption" style={{ color: colors.gold }}>{SMOOTH_60_NOTE}</Text> : null}
+        {provider === 'YOUTUBE' ? <Text variant="caption" tone="muted">{YOUTUBE_ENCODER_NOTE}</Text> : null}
+        {burnInOffered(Platform.OS, overlaySupport) ? <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: burnInChoice }} accessibilityLabel={BURN_IN_TITLE} onPress={() => setBurnInChoice(!burnInChoice)} style={[styles.choice, burnInChoice && styles.choiceOn]}>
+          <View style={{ flex: 1 }}><Text variant="bodyStrong">{BURN_IN_TITLE}</Text><Text variant="caption" tone="muted" style={{ marginTop: 2 }}>{BURN_IN_DETAIL}</Text></View>
+          {burnInChoice ? <DesignIcon name="check" color={colors.accent} /> : null}
+        </Pressable> : null}
         <Text variant="caption" tone="muted">If the connection struggles, quality steps down automatically. It never steps back up during a stream.</Text>
       </Section>
 
@@ -539,13 +614,14 @@ function GoLiveFlow({ matchId, sport }: { matchId: string; sport: StreamSport })
         </View>
       </Pressable>
 
-      <Button title={checking ? 'Checking…' : 'Continue to preview'} loading={checking} disabled={!consent || checking || audienceOptions === undefined || state.phase === 'FAILED'} onPress={() => void runChecks()} fullWidth />
+      {youtubeMissing && consent ? <Text variant="caption" style={{ color: colors.gold }}>{youtubeMissing}</Text> : null}
+      <Button title={checking ? 'Checking…' : 'Continue to preview'} loading={checking} disabled={!consent || Boolean(youtubeMissing) || checking || audienceOptions === undefined || state.phase === 'FAILED'} onPress={() => void runChecks()} fullWidth />
     </ScrollView>
   </SafeAreaView>;
 }
 
-function EndedSummary({ seconds, reason, periodEndsAt, profileId, endError, streamOpen, onRetryEnd, onDone }: {
-  seconds: number; reason?: PublisherEndReason; periodEndsAt?: string; profileId: QualityProfileId; endError?: string; streamOpen: boolean; onRetryEnd: () => void; onDone: () => void;
+function EndedSummary({ youtube = false, seconds, reason, periodEndsAt, profileId, endError, streamOpen, onRetryEnd, onDone }: {
+  youtube?: boolean; seconds: number; reason?: PublisherEndReason; periodEndsAt?: string; profileId: QualityProfileId; endError?: string; streamOpen: boolean; onRetryEnd: () => void; onDone: () => void;
 }) {
   const copy = endedCopy(reason, periodEndsAt, Date.now());
   return <SafeAreaView style={styles.page} edges={['top', 'left', 'right', 'bottom']}>
@@ -557,7 +633,7 @@ function EndedSummary({ seconds, reason, periodEndsAt, profileId, endError, stre
         <Row label="Time live" value={formatClock(seconds)} />
         <Row label="Quality at the end" value={QUALITY_PROFILES[profileId].label} />
       </Card>
-      <Text tone="muted">The replay will be ready on the match page in a few minutes.</Text>
+      <Text tone="muted">{youtube ? 'The recording stays public on YouTube and will be on the match page in a few minutes.' : 'The replay will be ready on the match page in a few minutes.'}</Text>
       {endError ? <Text tone="danger">{endError}</Text> : null}
       {streamOpen && endError ? <Button title="End stream" variant="secondary" onPress={onRetryEnd} fullWidth /> : null}
       <Button title="Done" onPress={onDone} fullWidth />

@@ -30,6 +30,8 @@ export function Publisher({ ref, onEvent, style }: PublisherProps) {
       stop: () => undefined,
       setMuted: () => undefined,
       switchCamera: () => undefined,
+      setOverlay: () => undefined,
+      clearOverlay: () => undefined,
     };
   }, [onEvent]);
   return <View style={[styles.root, style]}>

@@ -21,6 +21,9 @@ import { normalizeE164Phone } from '@/lib/auth/phone';
 import { safeAuthReturnTo } from '@/lib/auth/returnTo';
 import { accountEmailUpdate } from '@/lib/auth/accountEmail';
 import { sportHome, stageSports } from '@/lib/sports/platform/connectedExperience';
+import { YouTubeConnectCard } from '@/components/streaming/youtube/YouTubeConnectCard';
+import { parseConnectNonce, parseConnectResult } from '@/components/streaming/youtube/youtubeConnect';
+import { isLiveVideoEnabled } from '@/lib/streaming/contract';
 
 const cricketRoles: { value: CricketRole; label: string }[] = [
   { value: 'BAT', label: 'Batter' },
@@ -32,7 +35,7 @@ const cricketRoles: { value: CricketRole; label: string }[] = [
 export default function AccountScreen() {
   const auth = useAuth();
   const router = useRouter();
-  const params = useLocalSearchParams<{ returnTo?: string; section?: string }>();
+  const params = useLocalSearchParams<{ returnTo?: string; section?: string; youtube?: string; nonce?: string }>();
   const returnTo = safeAuthReturnTo(params.returnTo);
   const requestedSport = stageSports.find(sport => returnTo === sportHome(sport.code) || returnTo === `${sportHome(sport.code)}/match/new`);
   const section = requestedSport ? 'sports' : params.section;
@@ -250,6 +253,7 @@ export default function AccountScreen() {
       <StageRow symbol="≡" title="Account data" detail="Device storage and account deletion" onPress={() => router.push('/account?section=data')} />
       <StageRow symbol="?" title="Privacy & support" detail="Privacy policy, contact and deletion requests" onPress={() => router.push('/support')} />
     </StageList>
+    {isLiveVideoEnabled() ? <YouTubeConnectCard result={parseConnectResult(params.youtube)} nonce={parseConnectNonce(params.nonce)} /> : null}
     <StageButton title="Sign out" loading={saving} onPress={() => { setSaving(true); void auth.signOutCurrentDevice().then(() => router.replace('/live')).catch(cause => setAccountError(authErrorMessage(cause, 'Could not sign out.'))).finally(() => setSaving(false)); }} />
   </StagePage>;
 

@@ -1,4 +1,4 @@
-import { QUALITY_PROFILES, qualityProfilesFor, type QualityProfile, type QualityProfileId, type StreamSport } from './contract';
+import { QUALITY_PROFILES, qualityProfilesFor, type QualityProfile, type QualityProfileId, type StreamProvider, type StreamSport } from './contract';
 
 /**
  * Publisher quality selection (plan §4). Pure: no React Native, no timers.
@@ -61,6 +61,50 @@ export const QUALITY_RULES = {
   stepDownCooldownMs: 30_000,
 } as const;
 
+/**
+ * YouTube ingest rules (docs/streaming/youtube-research-platform.md §6):
+ * keyframe every 2 s (never more than 4 s), CBR, and at least 3 Mbps video
+ * for 720p (30 and 60 fps). Cloudflare keeps the contract's 4 s keyframes and
+ * bitrates unchanged.
+ */
+export const YOUTUBE_ENCODER = {
+  keyframeIntervalSeconds: 2,
+  /** YouTube's minimum video bitrate for 720p (30 and 60 fps). */
+  minVideoBitrate720p: 3_000_000,
+  /** Target for 720p: some headroom above the minimum, within a 4G uplink (3 to 4.5 Mbps). */
+  targetVideoBitrate720p: 3_500_000,
+  maxVideoBitrate720p: 4_500_000,
+} as const;
+
+/**
+ * The encoder settings to use for a profile on a provider. Pure.
+ *
+ * - CLOUDFLARE (or unknown): the profile exactly as in the contract.
+ * - YOUTUBE: 2 s keyframes on every profile; 720p profiles are raised to the
+ *   YouTube minimum (STANDARD becomes 3.5 Mbps, never below 3 Mbps before it
+ *   steps down). DATA_SAVER and EMERGENCY keep their bitrates: they stay the
+ *   degraded fallbacks (YouTube may show a stream-health warning, but keeps
+ *   the broadcast running).
+ *
+ * The id is unchanged, so step-down and labels work as before.
+ */
+export function encoderSettingsFor(profile: QualityProfile, provider: StreamProvider | undefined): QualityProfile {
+  if (provider !== 'YOUTUBE') return profile;
+  const youtube: QualityProfile = { ...profile, keyframeIntervalSeconds: YOUTUBE_ENCODER.keyframeIntervalSeconds };
+  if (profile.height < 720) return youtube;
+  return {
+    ...youtube,
+    videoBitrate: Math.max(profile.videoBitrate, YOUTUBE_ENCODER.targetVideoBitrate720p),
+    minVideoBitrate: Math.max(profile.minVideoBitrate, YOUTUBE_ENCODER.minVideoBitrate720p),
+    maxVideoBitrate: Math.max(profile.maxVideoBitrate, YOUTUBE_ENCODER.maxVideoBitrate720p),
+  };
+}
+
+/** encoderSettingsFor by profile id. */
+export function encoderProfile(id: QualityProfileId, provider: StreamProvider | undefined): QualityProfile {
+  return encoderSettingsFor(QUALITY_PROFILES[id], provider);
+}
+
 export function requiredUploadBps(profile: QualityProfile): number {
   return Math.ceil((profile.videoBitrate + profile.audioBitrate) * QUALITY_RULES.uploadHeadroom);
 }
@@ -71,12 +115,12 @@ export function requiredUploadBps(profile: QualityProfile): number {
  * 3+ Mbps upload Standard needs, and a backlog makes the phone drop video
  * (first device test, 2026-12-14). The streamer can still pick Standard.
  */
-export function selectInitialProfile(measuredUploadBps?: number | null): QualityProfileId {
+export function selectInitialProfile(measuredUploadBps?: number | null, provider?: StreamProvider): QualityProfileId {
   if (measuredUploadBps === undefined || measuredUploadBps === null || !Number.isFinite(measuredUploadBps) || measuredUploadBps <= 0) {
     return 'DATA_SAVER';
   }
   for (const id of PROFILE_ORDER) {
-    if (measuredUploadBps >= requiredUploadBps(QUALITY_PROFILES[id])) return id;
+    if (measuredUploadBps >= requiredUploadBps(encoderProfile(id, provider))) return id;
   }
   return 'EMERGENCY';
 }
@@ -131,10 +175,13 @@ export function observeDrop(state: QualityMonitorState, at: number): QualityDeci
   return drops.length >= QUALITY_RULES.dropsToStepDown ? stepDown(next, at) : { state: next };
 }
 
-/** Record a measured outgoing bitrate in bits per second. */
-export function observeBitrate(state: QualityMonitorState, bps: number, at: number): QualityDecision {
+/**
+ * Record a measured outgoing bitrate in bits per second. On YouTube the
+ * 720p minimum is YouTube's 3 Mbps (encoderSettingsFor).
+ */
+export function observeBitrate(state: QualityMonitorState, bps: number, at: number, provider?: StreamProvider): QualityDecision {
   if (!Number.isFinite(bps) || bps < 0 || state.switching || inCooldown(state, at)) return { state };
-  const profile = QUALITY_PROFILES[state.profileId];
+  const profile = encoderProfile(state.profileId, provider);
   if (bps >= profile.minVideoBitrate) {
     return state.lowBitrateSince === undefined ? { state } : { state: { ...state, lowBitrateSince: undefined } };
   }
@@ -174,10 +221,10 @@ export type ConnectionHealth = 'GOOD' | 'FAIR' | 'POOR';
  * Green / amber / red for the live screen. Unknown bitrate (no sample yet)
  * reads as FAIR rather than claiming a healthy link.
  */
-export function connectionHealth(profileId: QualityProfileId, bps: number | undefined, reconnecting = false): ConnectionHealth {
+export function connectionHealth(profileId: QualityProfileId, bps: number | undefined, reconnecting = false, provider?: StreamProvider): ConnectionHealth {
   if (reconnecting) return 'POOR';
   if (bps === undefined || !Number.isFinite(bps)) return 'FAIR';
-  const profile = QUALITY_PROFILES[profileId];
+  const profile = encoderProfile(profileId, provider);
   if (bps >= profile.minVideoBitrate) return 'GOOD';
   if (bps >= profile.minVideoBitrate / 2) return 'FAIR';
   return 'POOR';

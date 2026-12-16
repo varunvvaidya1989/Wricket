@@ -1,5 +1,5 @@
 import React, { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { callback } from 'react-native-nitro-modules';
 import {
   RtmpPublisherView,
@@ -10,7 +10,7 @@ import {
 
 import type { QualityProfile } from '@/lib/streaming/contract';
 
-import { joinIngestUrl, mapConnectionEvent, mapNetworkChange, mapThermal } from './publisherLogic';
+import { joinIngestUrl, mapConnectionEvent, mapNetworkChange, mapThermal, overlayMethods } from './publisherLogic';
 import type { PublisherEvent, PublisherHandle, PublisherPermissions, PublisherProps } from './types';
 
 /**
@@ -44,7 +44,7 @@ function prepare(view: RtmpPublisherViewMethods, profile: QualityProfile): boole
   return video && audio;
 }
 
-export function Publisher({ ref, profile, onEvent, notificationText, style }: PublisherProps) {
+export function Publisher({ ref, profile, onEvent, notificationText, onOverlaySupport, style }: PublisherProps) {
   const view = useRef<RtmpPublisherViewMethods | null>(null);
   const ingestUrl = useRef<string | null>(null);
   const facing = useRef<CameraFacing>('back');
@@ -55,6 +55,8 @@ export function Publisher({ ref, profile, onEvent, notificationText, style }: Pu
   const prepared = useRef<QualityProfile>(initialProfile);
 
   useEffect(() => { onEventRef.current = onEvent; }, [onEvent]);
+  const onOverlaySupportRef = useRef(onOverlaySupport);
+  useEffect(() => { onOverlaySupportRef.current = onOverlaySupport; }, [onOverlaySupport]);
 
   const hybridRef = useMemo(() => callback((instance: RtmpPublisherViewMethods) => {
     view.current = instance;
@@ -75,6 +77,9 @@ export function Publisher({ ref, profile, onEvent, notificationText, style }: Pu
       });
       instance.setOnBitrateChange(bps => emit({ type: 'bitrate', bps }));
       instance.setOnThermalWarning(status => emit({ type: 'heat', level: mapThermal(status) }));
+      // Burn-in: only the forked library has the overlay methods, and only
+      // Android uses them until iOS is device-tested.
+      onOverlaySupportRef.current?.(overlayMethods(Platform.OS, instance) !== undefined);
     } catch {
       emit({ type: 'error', code: 'START', message: 'The camera could not start. Close other camera apps and try again.' });
     }
@@ -155,6 +160,15 @@ export function Publisher({ ref, profile, onEvent, notificationText, style }: Pu
           instance.switchCamera();
           facing.current = facing.current === 'back' ? 'front' : 'back';
         }, 'The camera could not be switched.');
+      },
+      // Best effort and silent: a missing score graphic must never stop the stream.
+      setOverlay(overlay) {
+        const methods = view.current ? overlayMethods(Platform.OS, view.current) : undefined;
+        try { methods?.setOverlay(overlay.path, overlay.x, overlay.y, overlay.width, overlay.height); } catch { /* ignored */ }
+      },
+      clearOverlay() {
+        const methods = view.current ? overlayMethods(Platform.OS, view.current) : undefined;
+        try { methods?.clearOverlay(); } catch { /* ignored */ }
       },
     };
   }, []);

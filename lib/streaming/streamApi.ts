@@ -40,9 +40,16 @@ interface MatchStreamRow {
   ended_at: string | null;
   created_at: string;
   end_reason?: StreamEndReason | null;
+  provider?: 'CLOUDFLARE' | 'YOUTUBE' | null;
+  youtube_video_id?: string | null;
+  youtube_channel_kind?: 'ORGANISER' | 'SPORTSTAGE' | null;
+  youtube_channel_title?: string | null;
+  youtube_embeddable?: boolean | null;
+  youtube_latency?: 'normal' | 'low' | 'ultraLow' | null;
+  burned_in_score?: boolean | null;
 }
 
-export const MATCH_STREAM_COLUMNS = 'id, match_id, sport_scoring_match_id, sport, status, visibility, playback_url, replay_url, started_at, ended_at, created_at, end_reason';
+export const MATCH_STREAM_COLUMNS = 'id, match_id, sport_scoring_match_id, sport, status, visibility, playback_url, replay_url, started_at, ended_at, created_at, end_reason, provider, youtube_video_id, youtube_channel_kind, youtube_channel_title, youtube_embeddable, youtube_latency, burned_in_score';
 
 export function mapMatchStream(row: MatchStreamRow): MatchStream {
   return {
@@ -57,6 +64,16 @@ export function mapMatchStream(row: MatchStreamRow): MatchStream {
     endedAt: row.ended_at ?? undefined,
     createdAt: row.created_at,
     endReason: row.end_reason ?? undefined,
+    provider: row.provider ?? 'CLOUDFLARE',
+    youtube: row.provider === 'YOUTUBE' && row.youtube_video_id ? {
+      videoId: row.youtube_video_id,
+      channelKind: row.youtube_channel_kind ?? 'SPORTSTAGE',
+      channelTitle: row.youtube_channel_title ?? undefined,
+      embeddable: row.youtube_embeddable ?? true,
+      watchUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(row.youtube_video_id)}`,
+      latency: row.youtube_latency ?? 'low',
+    } : undefined,
+    burnedInScore: row.burned_in_score ?? false,
   };
 }
 

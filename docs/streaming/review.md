@@ -257,3 +257,76 @@ Reviewer: streaming-reviewer. Scope: the uncommitted working tree that extends l
 
 - Real Supabase: whether anon running the OID-bound `app_private` policy helper works on hosted (the same assumption as cricket), and Realtime `postgres_changes` filtering on `sport_scoring_match_id` under RLS for anon.
 - Device: SMOOTH_60 on Android hardware, network-change events from the publisher library, and Cloudflare meta for racquet inputs.
+
+---
+
+## YouTube streaming review, 2026-12-16
+
+Scope: uncommitted phase 1 + phase 2 YouTube change (OAuth connect/callback, `_shared/youtube/**`, migration `20261217090000_youtube_streaming.sql`, stream-create/credentials/playback/end/sweep, YouTube player and Connect card, burn-in, `packages/rtmp-publisher` overlay fork). Checked against `youtube-streaming-requirements.md` and `youtube-research-platform.md`.
+
+Gate: `npm run build:check` **passed** (exit 0). Lint 0 errors, 3 warnings (all `components/streaming/youtube/youtubeConnect.ts:1,28`: duplicate import of `contract.ts`, import in module body). Typecheck clean. Vitest **224 files, 1736 tests passed**. Env and architecture checks passed. Web export OK.
+
+### High
+
+**H1. OAuth connect link can attach the victim's channel to the attacker's account (login CSRF). PLAUSIBLE.**
+`youtube-oauth-callback/handler.mjs:34-81` binds the connection only to `pending.account_id` from the state. Nothing ties the browser that finishes consent to the SportStage session that started it.
+Scenario: the attacker calls `youtube-connect {action:'start'}` and sends the Google consent URL to an organiser ("connect your channel to SportStage"). The organiser approves with their own Google account. The callback saves *their* refresh token on the *attacker's* account. The attacker can then go live on the organiser's channel with any content. Two more facts make this worse: `channel_id` is not unique, and the state lasts 10 minutes.
+Fix: do not activate the connection in the callback. Store it as pending with a one-time completion nonce, and put the nonce only in the redirect (`sportstage://youtube-connected?status=…&c=…`, web `?youtube=…&c=…`). Require `youtube-connect {action:'complete', nonce}` with a JWT whose user equals `account_id` before the row is used. A victim's device then carries the victim's session, and completion fails. At minimum, show the channel title and ask for confirmation in the initiating app before `live_ready` is used.
+
+### Medium
+
+**M1. A YouTube failure that is not a provider error aborts the whole sweep, Cloudflare included. CONFIRMED (code reading).**
+`stream-sweep/handler.mjs:43` runs `reconcileYouTube` inside the sweep's single try. `forEachWithConcurrency` rethrows non-`ProviderError`s. Two examples: `cipher.decrypt` throws a plain `Error` (`_shared/youtube/crypto.mjs:54`, for instance after a `YOUTUBE_TOKEN_KEY` rotation or a corrupt row), and `StoreError` comes from `getConnectionById` / `listActiveYouTubeStreams`. Either one makes the run return 503 before Cloudflare expiry and over-budget ends happen. `endStream` → `endYouTubeBroadcast` (`lifecycle.mjs`) rethrows the same errors from the expiry loop.
+Scenario: one undecryptable organiser connection stops every Cloudflare stream from being expired, every minute, indefinitely.
+Fix: wrap `reconcileYouTube` in its own try/catch so it logs and continues, and count any per-channel error as `failed`. In `endYouTubeBroadcast`, treat decrypt or connection errors as `'unreachable'`.
+
+**M2. Disconnecting erases "blocked", so a blocked organiser falls back to the SportStage channel (circumvention). CONFIRMED (logic).**
+`live_blocked` lives only on `app_private.youtube_connections`. `youtube-connect` disconnect deletes the row (`youtube-connect/handler.mjs:122`). After that, `chooseYouTubeChannel` (`_shared/youtube/provision.mjs:26-32`) sees no connection and routes to the fallback. The research (§3, risk 3) says routing a restricted organiser to our channel can endanger the SportStage channel.
+Fix: keep a tombstone after disconnect: account_id, channel_id, blocked_at. Refuse the fallback for that billing owner until a fresh connect shows the channel is no longer blocked. Also refuse the fallback when any account connects a channel_id that is recorded as blocked.
+
+**M3. `refresh` has no throttle and can exhaust the shared YouTube quota. CONFIRMED.**
+`youtube-connect/handler.mjs:88-106` runs `checkLiveReadiness` on every call: a throwaway broadcast insert plus delete, 2 units. There is no rate limit. A signed-in user with any connected channel can loop about 5,000 calls and use up the project's 10,000 units per day. stream-create, credentials, end and sweep then fail for every organiser until the reset. Each call also creates and deletes a broadcast on the user's channel.
+Fix: throttle on `checked_at`, for example at most one check per 60 s and about 20 per day per account. Enforce it in SQL (`youtube_update_connection`) or in the handler before calling Google.
+
+**M4. The fallback cap (8) is check-then-insert with no database enforcement. PLAUSIBLE.**
+`provision.mjs:37` counts active SPORTSTAGE rows. `stream-create/handler.mjs:92-103` inserts afterwards. The fallback re-route in `provisionYouTube` (the `chooseFallback` call, then `updateStream`) has the same gap.
+Scenario: concurrent creates at the start of a tournament pass the check together. The channel exceeds 8 and reaches YouTube's limit of 10, and further creates fail with provider errors instead of the friendly "busy" message.
+Fix: do the count and the insert/update inside one SQL function under `pg_advisory_xact_lock(hashtext('youtube_fallback'))`, or use a slot table with 8 rows claimed by a unique key.
+
+### Low
+
+**L1. Orphaned public broadcast when the database write fails after `createLive`. CONFIRMED.** `provision.mjs:123` (`const updated = await store.updateStream(...)`): if that throws, the broadcast and stream on YouTube are never deleted, and the row stays CREATED with no video id. A retry creates another broadcast. The sweep cannot delete these orphans because it only knows stored ids. Subscribers of the organiser's channel see a scheduled public broadcast. Fix: wrap the update in try/catch, call `youtube.deleteLive(channel, created)`, then rethrow.
+
+**L2. `ensureProvisioned` ignores `YOUTUBE_ENABLED`.** `stream-create/handler.mjs`, `ensureProvisioned`, checks only `deps.youtube`, not `.enabled`. An existing CREATED YouTube row without a video id is still provisioned after the switch is turned off. Fix: answer `youtubeUnavailable` when `!deps.youtube.enabled`.
+
+**L3. The sweep can skip newer YouTube rows.** `_shared/streaming/store.mjs` `listActiveYouTubeStreams` applies `.limit(limit)` (oldest first) before filtering for `youtube_video_id`. With more than SWEEP_BATCH_SIZE active rows, or many CREATED rows without a video, newer broadcasts are never reconciled. Fix: put `.not('youtube_video_id','is',null)` in the query, and page through or rotate the order.
+
+**L4. `burned_in_score` sticks on a reused row.** stream-create returns the existing active row (`findActiveStream`) and ignores `burnedInScore`. If an Android phone with burn-in on hands over to an iPhone, or to a phone with burn-in off, viewers' score bars stay hidden (both providers) while the video has no score. Fix: update `burned_in_score` when the row is reused or credentials are fetched, or have the publisher report it.
+
+**L5. The native player WebView allows top-frame `data:` navigation.** `components/streaming/youtubeEmbed.ts:160`. It isn't needed, and it would let a navigation replace the player page with arbitrary HTML. Fix: allow only `about:blank` and our origin.
+
+**L6. Unused `openid email` scopes.** `_shared/youtube/constants.mjs:126` requests them, but nothing reads the ID token or email. Remove them for data minimisation and an easier Google verification and audit.
+
+**L7. `YouTubeApiError` message uses Google's raw reason.** `_shared/youtube/errors.mjs:122` builds the message before the reason is sanitised. Today only `.reason` is logged. Use the sanitised value in the message too.
+
+**L8. Fork, Android: executor race on dispose.** `HybridRtmpPublisherView+Overlay.kt:38-43,66` vs `160-170`: `setOverlay` can get the executor, then `releaseOverlay` shuts it down, and `execute` throws `RejectedExecutionException` on the JS/Nitro thread. Fix: catch `RejectedExecutionException`, or check the generation under `overlayLock`. Everything else is sound: bitmap ownership (a copy is handed to the filter, and the previous bitmap is recycled after the swap), generation checks, and deletion limited to `cacheDir` via `canonicalPath`. `decodeFile` reads any app-readable path that JS gives it, but only into the encoder.
+
+**L9. Fork, iOS: overlay updates can apply out of order.** `HybridRtmpPublisherView+Overlay.swift:75,94`: each update is a separate unstructured `Task`, so a clear followed by a set, or two quick sets, can reach the ScreenActor out of order and leave a stale overlay. `deleteIfTemporary` (`:147-153`) uses a prefix without a trailing separator and does not resolve symlinks. That stays inside the app container, so it is harmless. JS does not call this on iOS yet. Fix: serialise through one actor-isolated queue that keeps only the latest spec.
+
+**L10. Lint warnings** in `components/streaming/youtube/youtubeConnect.ts:1,28`.
+
+### Verified OK
+
+- State: 32 random bytes, stored as SHA-256 only, 10-minute expiry also enforced by a check constraint, consumed atomically (`update … where consumed_at is null and expires_at > now() returning`), PKCE S256, and at most 5 states per account.
+- Redirect: `YOUTUBE_WEB_RETURN_URL` comes only from the environment (https, with a default). `returnTo` is the enum `native|web`. There is no user-controlled redirect target. The callback sends `no-store` and `no-referrer`, and its error pages are static text under a CSP.
+- Scope: the callback checks `youtube.force-ssl` and revokes the grant when it is missing. It also revokes when the account has no channel.
+- AES-256-GCM: the key is validated as 32 bytes, each encryption gets a random 12-byte IV, and `account_id` is bound as AAD. Tokens never appear in responses, URLs or logs (the logs carry call kinds, statuses and reasons). Disconnect revokes at Google, clears the cache, then deletes the row.
+- Migration: the new tables are in `app_private` with RLS on and no client grants. The definer RPCs use `search_path=''` and execute is granted to service_role only. `get_my_youtube_connection` is limited to `auth.uid()` and returns no tokens. Client column grants exclude `youtube_stream_id`, `youtube_connection_id` and `youtube_made_for_kids`. The provider constraint swap looks up the name and fails loudly. The new checks pass for existing Cloudflare rows, because every new column is null and `burned_in_score` defaults to false. The YouTube rows are restricted to PUBLIC. `request_stream_sweep` matches stage 1 apart from the YouTube clause, and its grants are unchanged. Applied migrations are not edited.
+- Streams: `canStream` runs before any lookup. YOUTUBE requires PUBLIC and a boolean `madeForKids`. A blocked channel never falls back, in both the choice and provisioning paths. Playback refuses HLS for YouTube rows after `canViewStream`. The Cloudflare paths are unchanged apart from the provider branch. The sweep lists at most 50 ids per call, one call per channel.
+- Client: the player HTML builds `videoId` from a validated id plus an escaped script literal. Messages from the WebView are parsed defensively. Top-frame https links open outside the app. Nothing is drawn over the player: the score bar is below it with `placement="below"`, and the caption and attribution are below it too. Attribution links go to the YouTube Terms and Google Privacy. The minimum size is 200 px. The Connect card uses `openAuthSessionAsync` (system browser) on native and a full redirect on web. The consent URL is checked to be Google's. The return status is whitelisted. Burn-in labels never use player names (racquet shows "Side A/B" or team names). `burnedInScore` hides the viewer bar for both Cloudflare and YouTube.
+
+### Not verified
+
+- **The native fork has not been compiled** (EAS build in progress) or tested on a device. iOS overlay is explicitly untested. The RootEncoder `ImageObjectFilterRender.setImage` texture release on repeated updates is unverified.
+- No live Google calls: readiness reasons, `invalidTransition` / `redundantTransition` handling, and the 1-unit quota table (research dated 2026-12-03) are taken from the docs.
+- WebView `isTopFrame` behaviour on older Android WebView versions. If it is undefined there, the youtube.com sub-frame would be treated as external.

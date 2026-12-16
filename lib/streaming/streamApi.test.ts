@@ -66,7 +66,21 @@ describe('mapMatchStream', () => {
       id: 's', match_id: 'm', sport: 'CRICKET', status: 'LIVE', visibility: 'PUBLIC', playback_url: null,
       replay_url: null, started_at: null, ended_at: null, created_at: 'c',
     })).toEqual({ id: 's', matchId: 'm', sport: 'CRICKET', status: 'LIVE', visibility: 'PUBLIC', createdAt: 'c',
-      playbackUrl: undefined, replayUrl: undefined, startedAt: undefined, endedAt: undefined });
+      playbackUrl: undefined, replayUrl: undefined, startedAt: undefined, endedAt: undefined,
+      provider: 'CLOUDFLARE', youtube: undefined, burnedInScore: false });
+  });
+
+  it('maps a YouTube stream with its embed details', () => {
+    const stream = mapMatchStream({
+      id: 's', match_id: 'm', sport: 'CRICKET', status: 'LIVE', visibility: 'PUBLIC', playback_url: null,
+      replay_url: null, started_at: null, ended_at: null, created_at: 'c', provider: 'YOUTUBE',
+      youtube_video_id: 'abc_123', youtube_channel_kind: 'ORGANISER', youtube_channel_title: 'Club TV',
+      youtube_embeddable: false, youtube_latency: 'ultraLow', burned_in_score: true,
+    });
+    expect(stream.provider).toBe('YOUTUBE');
+    expect(stream.youtube).toEqual({ videoId: 'abc_123', channelKind: 'ORGANISER', channelTitle: 'Club TV', embeddable: false,
+      watchUrl: 'https://www.youtube.com/watch?v=abc_123', latency: 'ultraLow' });
+    expect(stream.burnedInScore).toBe(true);
   });
 });
 

@@ -1,0 +1,101 @@
+{
+  "name": "react-native-nitro-rtmp-publisher",
+  "version": "1.0.4-sportstage.1",
+  "description": "RTMP/RTMPS live streaming camera for React Native (iOS, Android, Expo). Hardware-accelerated H.264/HEVC, adaptive bitrate, auto-reconnect. Stream to YouTube Live, Facebook Live, Twitch, Instagram.",
+  "main": "lib/index",
+  "module": "lib/index",
+  "types": "lib/index.d.ts",
+  "react-native": "src/index",
+  "source": "src/index",
+  "files": [
+    "src",
+    "react-native.config.js",
+    "lib",
+    "nitrogen",
+    "android/build.gradle",
+    "android/gradle.properties",
+    "android/fix-prefab.gradle",
+    "android/CMakeLists.txt",
+    "android/src",
+    "ios",
+    "NitroRtmpPublisher.podspec",
+    "podspecs",
+    "app.plugin.js",
+    "plugin",
+    "nitro.json",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "typescript": "tsc",
+    "specs": "tsc --noEmit false && nitrogen --logLevel=\"debug\"",
+    "build": "rm -rf lib tsconfig.tsbuildinfo && tsc && nitrogen",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "react-native",
+    "react-native-nitro-modules",
+    "nitro-module",
+    "nitro-modules",
+    "fabric",
+    "new-architecture",
+    "expo",
+    "expo-plugin",
+    "rtmp",
+    "rtmps",
+    "rtmp-publisher",
+    "rtmp-streaming",
+    "rtmp-server",
+    "live-streaming",
+    "live-stream",
+    "livestream",
+    "streaming",
+    "streaming-sdk",
+    "video-streaming",
+    "broadcasting",
+    "broadcaster",
+    "broadcast",
+    "camera",
+    "camera-streaming",
+    "video",
+    "h264",
+    "hevc",
+    "h265",
+    "aac",
+    "adaptive-bitrate",
+    "auto-reconnect",
+    "facebook-live",
+    "youtube-live",
+    "twitch",
+    "instagram-live",
+    "wowza",
+    "nimble",
+    "rootencoder",
+    "haishinkit",
+    "videotoolbox",
+    "mediacodec",
+    "android",
+    "ios"
+  ],
+  "license": "MIT",
+  "author": "fluxlabs",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Fluxlabs-tech/react-native-nitro-rtmp-publisher.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Fluxlabs-tech/react-native-nitro-rtmp-publisher/issues"
+  },
+  "homepage": "https://github.com/Fluxlabs-tech/react-native-nitro-rtmp-publisher#readme",
+  "engines": {
+    "node": ">=18"
+  },
+  "overrides": {
+    "xcode": {
+      "uuid": "^11.1.1"
+    }
+  },
+  "sportstageNotes": "Fork used from the app via file:. No devDependencies: npm would install them (incl. a second react-native) under this folder and Metro would bundle it. Regenerate bindings with `npx nitrogen@0.37.2` and build lib/ with the app root TypeScript. No peerDependencies either: for a file: link npm resolves peers from this folder and installs another react-native/react here. The app provides react, react-native (0.81.x) and react-native-nitro-modules (>=0.37.0); originally declared peers: {\"react\": \"*\", \"react-native\": \"*\", \"react-native-nitro-modules\": \">=0.37.0\"}"
+}

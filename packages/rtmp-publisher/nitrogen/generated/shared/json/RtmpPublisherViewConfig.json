@@ -1,0 +1,25 @@
+{
+  "uiViewClassName": "RtmpPublisherView",
+  "supportsRawText": false,
+  "bubblingEventTypes": {},
+  "directEventTypes": {},
+  "validAttributes": {
+    "forceHardwareCodec": true,
+    "videoCodec": true,
+    "lowLatencyRateControl": true,
+    "audioCodec": true,
+    "aspectRatioMode": true,
+    "mirrorPreview": true,
+    "mirrorStream": true,
+    "thermalWarningThreshold": true,
+    "audioSource": true,
+    "noiseSuppression": true,
+    "autoRotateStream": true,
+    "streamMode": true,
+    "foregroundServiceTitle": true,
+    "foregroundServiceText": true,
+    "foregroundServiceIcon": true,
+    "pictureInPictureEnabled": true,
+    "hybridRef": true
+  }
+}

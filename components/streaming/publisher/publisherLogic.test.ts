@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { AllowanceStatus } from '@/lib/streaming/publisherState';
 
@@ -28,6 +28,7 @@ import {
   qualityDetail,
   sportVisibilityOptions,
   type NativeConnectionEvent,
+  overlayMethods,
 } from './publisherLogic';
 import { streamVisibilitiesFor } from '@/lib/streaming/contract';
 
@@ -227,5 +228,28 @@ describe('network changes reported by the publisher', () => {
     for (const message of [undefined, '', 'connection-lost', 'network-lost', 'stopStream', 'rtmps://host/live/key']) {
       expect(mapNetworkChange(message)).toBeUndefined();
     }
+  });
+});
+
+describe('overlayMethods (burned-in score support)', () => {
+  const forked = { setOverlay: vi.fn(), clearOverlay: vi.fn() };
+
+  it('is available on Android with the forked library only', () => {
+    expect(overlayMethods('android', forked)).toBeDefined();
+    expect(overlayMethods('android', {})).toBeUndefined();
+    expect(overlayMethods('android', { setOverlay: () => undefined })).toBeUndefined();
+  });
+
+  it('is never used on iOS or web for now', () => {
+    expect(overlayMethods('ios', forked)).toBeUndefined();
+    expect(overlayMethods('web', forked)).toBeUndefined();
+  });
+
+  it('forwards calls to the native view', () => {
+    const methods = overlayMethods('android', forked)!;
+    methods.setOverlay('/cache/a.png', 5, 86, 90, 9);
+    methods.clearOverlay();
+    expect(forked.setOverlay).toHaveBeenCalledWith('/cache/a.png', 5, 86, 90, 9);
+    expect(forked.clearOverlay).toHaveBeenCalledTimes(1);
   });
 });

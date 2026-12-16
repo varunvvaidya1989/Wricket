@@ -455,6 +455,16 @@ entrypoint = "./functions/send-sms-twofactor/index.mjs"
 # Live video (feature-flagged). The user functions authenticate the caller's JWT
 # themselves (auth.getUser + can_stream_cricket_match RPC), which also works with
 # asymmetric JWT signing keys; the gateway check is therefore off.
+[functions.youtube-connect]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/youtube-connect/index.mjs"
+
+[functions.youtube-oauth-callback]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/youtube-oauth-callback/index.mjs"
+
 [functions.stream-create]
 enabled = true
 verify_jwt = false

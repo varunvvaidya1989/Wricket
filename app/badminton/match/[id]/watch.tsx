@@ -42,7 +42,9 @@ export default function BadmintonWatchScreen() {
         <View style={styles.video}>
           <StreamPlayer stream={stream} score={score} onRetry={liveVideo.reload} />
         </View>
-        <StageText variant="small" muted>The score on the video is held back to match the picture.</StageText>
+        <StageText variant="small" muted>{stream.provider === 'YOUTUBE'
+          ? stream.burnedInScore ? 'The score is shown in the video.' : 'The score below the video is held back to match the picture.'
+          : 'The score on the video is held back to match the picture.'}</StageText>
         {fullMatch}
       </> : <>
         <StageIntro eyebrow="BADMINTON" title="No live video" description="There is no live video for this match right now." />

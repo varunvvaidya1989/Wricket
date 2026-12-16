@@ -8,6 +8,7 @@ node_modules/
 dist/
 web-build/
 dist-route-check/
+dist-streaming/
 expo-env.d.ts
 
 # Native

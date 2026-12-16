@@ -201,13 +201,22 @@ async function run(code, scenario) {
 }
 
 /**
- * Intended, reviewed differences, removed from the working-tree output before
- * comparing (and listed in the output). The service role now also selects
+ * Intended, reviewed differences, removed from both outputs before
+ * comparing (the ref may already contain an earlier one) (and listed in the output). The service role now also selects
  * sport_scoring_match_id: invisible to clients, but it means the functions
  * must be deployed after 20261216090000_streaming_racquet_sports.sql is applied.
  */
 const KNOWN_DIFFERENCES = [
   { what: 'STREAM_ROW_COLUMNS selects sport_scoring_match_id (server side only)', from: 'id, match_id, sport_scoring_match_id, sport, ', to: 'id, match_id, sport, ' },
+  // YouTube streaming (20261217090000_youtube_streaming.sql): the service role
+  // also reads the provider and YouTube columns. Cloudflare rows carry the
+  // defaults, and toMatchStream adds nothing for them (checked by the
+  // response comparison, which is not normalised).
+  {
+    what: 'STREAM_ROW_COLUMNS also selects provider and the YouTube columns (server side only)',
+    from: ', last_error_at, provider, youtube_video_id, youtube_stream_id, youtube_channel_kind, youtube_channel_title, youtube_embeddable, youtube_latency, burned_in_score, youtube_connection_id, youtube_made_for_kids',
+    to: ', last_error_at',
+  },
 ];
 const normalise = text => KNOWN_DIFFERENCES.reduce((result, known) => result.split(known.from).join(known.to), text);
 
@@ -216,7 +225,7 @@ let failures = 0;
 try {
   const [old, current] = [await load(before), await load(ROOT)];
   for (const scenario of SCENARIOS) {
-    const [a, b] = [await run(old, scenario), normalise(await run(current, scenario))];
+    const [a, b] = [normalise(await run(old, scenario)), normalise(await run(current, scenario))];
     if (a === b) {
       console.log(`same     ${scenario.name}`);
     } else {

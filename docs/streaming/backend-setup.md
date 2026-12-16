@@ -257,3 +257,117 @@ Migration `20261216090000_streaming_racquet_sports.sql`: a stream links to exact
 - **Credentials are long-lived.** The stream key stays valid until the input is disabled. Key rotation is a follow-up.
 - **Realtime `postgres_changes` with column grants** (`subscribeToMatch`) hasn't been verified against a live project.
 - **Recording retention** (30 days) still needs product confirmation.
+
+## YouTube delivery (PUBLIC streams)
+
+Requirements: `docs/streaming/youtube-streaming-requirements.md` (Y1, Y2). Research: `docs/streaming/youtube-research-platform.md`.
+
+### What's included
+
+- Migration `20261217090000_youtube_streaming.sql`:
+  - `match_streams` gets `provider` `CLOUDFLARE`/`YOUTUBE`. YouTube rows must be `PUBLIC`.
+  - Client-readable columns: `provider`, `youtube_video_id`, `youtube_channel_kind`, `youtube_channel_title`, `youtube_embeddable`, `youtube_latency`, `burned_in_score`.
+  - Server-only columns: `youtube_stream_id`, `youtube_connection_id`, `youtube_made_for_kids`.
+  - Server-only tables:
+    - `app_private.youtube_connections`: encrypted refresh token, readiness, refresh throttle.
+    - `app_private.youtube_oauth_states`: hashed one-time state, 10 min.
+    - `app_private.youtube_pending_connections`: a connection waiting for `complete`, with a hashed nonce, 10 min.
+    - `app_private.youtube_blocked_channels`: blocked channels and their account. Survives disconnect.
+  - A trigger enforces the fallback cap atomically: at most 8 active SportStage streams, serialised by an advisory lock. Going over raises SQLSTATE `YTCAP`.
+  - Service-role RPCs `youtube_*`. `public.get_my_youtube_connection()` returns the caller's own connection (no tokens), or null.
+  - `request_stream_sweep()` also wakes up every minute while a YouTube stream is active.
+- Functions:
+  - `youtube-connect` (signed in): `{ action: 'start'|'status'|'refresh'|'disconnect'|'complete', returnTo?: 'native'|'web', nonce? }`.
+  - `youtube-oauth-callback` (Google redirect target, `verify_jwt = false`).
+  - `stream-create`, `stream-credentials`, `stream-end`, `stream-admin-end` and `stream-sweep` handle YouTube rows. `stream-webhook` stays Cloudflare-only. `stream-playback` refuses YouTube rows.
+- Shared code: `supabase/functions/_shared/youtube/` (OAuth, API client, AES-GCM, readiness check, channel choice).
+
+### Google Cloud setup (after go-ahead)
+
+1. Create a Google Cloud project and enable **YouTube Data API v3**.
+2. Set up the **OAuth consent screen**:
+   - User type External, publishing status **Testing** first. Testing allows at most 100 test users, and their tokens expire after 7 days.
+   - Add only the scope `https://www.googleapis.com/auth/youtube.force-ssl`.
+   - Add the homepage and privacy policy on the verified domain.
+   - Submit for verification before leaving Testing. Verification takes weeks.
+3. Create an **OAuth client ID** of type **Web application**. Do not use the Android or iOS client types.
+   - Authorised redirect URI, exactly: `https://<project-ref>.supabase.co/functions/v1/youtube-oauth-callback` (or the custom API domain).
+   - No trailing slash and no wildcards.
+4. Prepare the **SportStage fallback channel**: a verified channel with live streaming enabled (wait 24 h after enabling) and advanced features, so it can embed.
+
+### Secrets (Edge Function secrets only)
+
+| Secret | Purpose |
+|---|---|
+| `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET` | The Web application OAuth client. |
+| `YOUTUBE_REDIRECT_URI` | The exact redirect URI registered above (https). |
+| `YOUTUBE_TOKEN_KEY` | 32 random bytes, base64 (`openssl rand -base64 32`). Encrypts refresh tokens (AES-256-GCM, account id as additional data). Rotating it makes stored connections unreadable, so organisers must reconnect. |
+| `YOUTUBE_ENABLED` | Server switch: `true` turns YouTube on. When off, nobody can connect or create YouTube streams (`YOUTUBE_UNAVAILABLE`). Status, disconnect and ending existing streams still work. |
+| `YOUTUBE_FALLBACK_REFRESH_TOKEN` | Refresh token of the SportStage channel. |
+| `YOUTUBE_FALLBACK_ENABLED` | `true` lets stream-create use the SportStage channel (at most 8 active streams). |
+| `YOUTUBE_WEB_RETURN_URL` (optional) | Web page the callback returns to. Default `https://sportstageapp.expo.app/account`. The callback adds `?youtube=<status>`. |
+
+If any of the first four secrets is missing, YouTube is off and nothing crashes.
+
+### Minting the fallback refresh token (once)
+
+1. Sign in to the SportStage channel's Google account in a private browser window.
+2. Open the [OAuth 2.0 Playground](https://developers.google.com/oauthplayground).
+3. Under settings, tick *Use your own OAuth credentials* and enter the client id and secret.
+4. Add `https://developers.google.com/oauthplayground` as an extra authorised redirect URI on the client while you do this. Remove it afterwards.
+5. Authorise the scope `https://www.googleapis.com/auth/youtube.force-ssl`, then exchange the code. Copy the **refresh token** into `YOUTUBE_FALLBACK_REFRESH_TOKEN`. Never paste it anywhere else.
+6. In Testing status this token dies after 7 days. Publish or verify the app before relying on it.
+
+### Deploy order (after go-ahead)
+
+1. Apply the migration.
+2. Set the secrets, with `YOUTUBE_ENABLED` unset.
+3. Deploy `youtube-connect`, `youtube-oauth-callback` and the updated `stream-*` functions. Add `[functions.youtube-*]` entries with `verify_jwt = false` to `config.toml`; both functions check their own callers.
+4. Release the app builds.
+5. Set `YOUTUBE_ENABLED=true`.
+
+### Behaviour
+
+- **Connecting (login-CSRF guard)**:
+  1. `start` returns `{ url, expiresAt }`, a Google consent URL.
+  2. The callback exchanges the code, runs the readiness check and stores the connection as **pending** for the account that started the flow. It then redirects:
+     - native: `sportstage://youtube-connected?status=<status>&nonce=<nonce>`
+     - web: `<YOUTUBE_WEB_RETURN_URL>?youtube=<status>&nonce=<nonce>`
+
+     A nonce comes with `connected`, `embed_not_ready`, `not_live_enabled`, `blocked` and `check_failed`. `cancelled`, `missing_scope`, `no_channel` and `error` come without one.
+  3. The app calls `complete` with that nonce while signed in. It must be the same account, and the nonce must be unused and under 10 minutes old. The connection is then activated, replacing any earlier one, and the response is the `YouTubeConnection` with `serviceAvailable` and `fallbackAvailable`.
+  4. Otherwise the answer is `INVALID_REQUEST`, and the pending connection is deleted and its token revoked.
+
+  A pending connection is never used for streaming or shown by `status`.
+- **Refresh throttle**: at most one readiness check a minute and 20 per UTC day per connection. Otherwise `RATE_LIMITED` (HTTP 429).
+- **Blocked record**: when a connection is found blocked, its channel and account are recorded. The record survives disconnect. The fallback is refused (`YOUTUBE_UNAVAILABLE`) for that account, and for any account connected to that channel, until a later readiness check on the channel succeeds.
+
+- **Channel choice** (`stream-create`, provider `YOUTUBE`):
+  - Uses the billing owner's connection if it is CONNECTED and live ready, embed ready and not blocked.
+  - **Blocked** (stored, or `livePermissionBlocked` / `insufficientLivePermissions` during creation) is refused with `YOUTUBE_UNAVAILABLE` and never falls back.
+  - In every other case, the SportStage channel is used if it is enabled and fewer than 8 SportStage streams are active. Otherwise the request is refused with `YOUTUBE_UNAVAILABLE` (HTTP 409).
+  - If the organiser channel fails with `invalidEmbedSetting`, `liveStreamingNotEnabled` or a dead token, stream-create retries once on the SportStage channel.
+- **Broadcast settings**:
+  - Public, `selfDeclaredMadeForKids` from the request, embed on, DVR on, record from start.
+  - Auto start on, auto stop off, monitor stream off, latency `low` by default.
+  - One-off RTMP stream (`isReusable=false`, variable resolution and frame rate).
+  - Title is `<Team A> vs <Team B> · <tournament> · SportStage` for cricket, and `<Sport> match · <competition> · SportStage` for racquet sports (sides are players, so no names).
+- **Ending**:
+  - `transition(complete)`. A broadcast that never went live is deleted instead.
+  - `replay_url` becomes `https://www.youtube.com/watch?v=<id>`, except for deleted broadcasts.
+  - If the organiser has disconnected, the row is still ended.
+- **Sweep**:
+  - Calls `liveBroadcasts.list` once per channel (up to 50 ids per call).
+  - `live` sets LIVE and `started_at`, which drives the minutes allowance.
+  - `complete` sets ENDED with reason USER and the replay URL.
+  - `revoked` or a broadcast that is gone sets ENDED with reason PROVIDER.
+  - A stream not live after 15 min is expired, and its broadcast is deleted.
+- **Quota**: every call logs `youtube.quota { call, units }`. Tokens, keys and response bodies are never logged.
+
+### Not confirmed (needs real Google accounts)
+
+- Which call fails, and with which reason, on a channel that is not live-enabled or not embed-eligible. The readiness check assumes `liveBroadcasts.insert` reports it.
+- Whether the Web client accepts PKCE (`code_challenge`). If Google rejects it, drop the challenge; the state plus client secret is still standard.
+- Whether `transition(complete)` on a never-live broadcast returns `invalidTransition`.
+- Whether `revoke` with a refresh token ends the grant immediately.
+- The 30-day re-authorisation check (Developer Policies III.E.4(b)) and the monthly keep-alive refresh are not implemented yet.

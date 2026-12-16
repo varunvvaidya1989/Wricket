@@ -45,8 +45,10 @@ const WIDE_BAR_MIN_WIDTH = 560;
 /**
  * TV-style score bar across the bottom of the video: batting side and score,
  * overs, target, the batters at the crease, the bowler and this over's balls.
+ * `placement="below"` lays it out in the normal flow under a player that must
+ * not be covered (YouTube) instead of over the bottom of the picture.
  */
-export function StreamScoreBug({ snapshot }: { snapshot: ScoreBugSnapshot }) {
+export function StreamScoreBug({ snapshot, placement = 'overlay' }: { snapshot: ScoreBugSnapshot; placement?: 'overlay' | 'below' }) {
   const [width, setWidth] = useState(0);
   const wide = width >= WIDE_BAR_MIN_WIDTH;
   const onLayout = (event: LayoutChangeEvent) => setWidth(event.nativeEvent.layout.width);
@@ -66,7 +68,7 @@ export function StreamScoreBug({ snapshot }: { snapshot: ScoreBugSnapshot }) {
       </View>;
     })}
   </View> : null;
-  return <View pointerEvents="none" accessible accessibilityRole="text" accessibilityLabel={scoreBugAccessibilityLabel(snapshot)} style={styles.bar} onLayout={onLayout}>
+  return <View pointerEvents="none" accessible accessibilityRole="text" accessibilityLabel={scoreBugAccessibilityLabel(snapshot)} style={placement === 'below' ? styles.barBelow : styles.bar} onLayout={onLayout}>
     {!wide && (snapshot.batters.length || bowler) ? <View style={styles.strip}>
       <View style={styles.stripPeople}>{people}</View>
       {bowler ? <View style={styles.stripBowler}>{bowler}</View> : null}
@@ -89,6 +91,7 @@ export function StreamScoreBug({ snapshot }: { snapshot: ScoreBugSnapshot }) {
 
 const styles = StyleSheet.create({
   bar: { position: 'absolute', left: 0, right: 0, bottom: 0 },
+  barBelow: { width: '100%', backgroundColor: '#07100b' },
   strip: {
     flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 10, paddingVertical: 3,
     backgroundColor: 'rgba(7, 16, 11, 0.72)',

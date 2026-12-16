@@ -1,7 +1,7 @@
 import { useEvent, useEventListener } from 'expo';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Linking, Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import { useAuth } from '@/components/providers/AuthProvider';
 import { LivePill } from '@/components/wricket/broadcast/BroadcastGraphics';
@@ -17,6 +17,11 @@ import { StreamReportSheet } from './StreamReportSheet';
 import { canReportStream } from './streamReport';
 import { StreamScoreBug, useSpoilerGuardedSnapshot } from './StreamScoreBug';
 import { useSignedPlayback } from './useSignedPlayback';
+import { YouTubePlayer } from './YouTubePlayer';
+import {
+  GOOGLE_PRIVACY_URL, YOUTUBE_PLAYER_MIN_SIZE, YOUTUBE_TERMS_URL, youtubeHold, youtubeSpoilerDelayMs, youtubeViewState,
+  type YouTubePlayerErrorKind, type YouTubePlayerEvent,
+} from './youtubeEmbed';
 import { streamViewState, videoFrameShape, type ScoreBugSnapshot, type VideoFrameShape } from './streamViewModel';
 
 /** How often a stalled player is reloaded while the stream is reconnecting. */
@@ -37,12 +42,17 @@ function isRacquetScore(score: StreamOverlayScore): score is RacquetScoreSnapsho
 
 /** What a screen needs to hold its own panels back in step with the video (spoiler guard). */
 export interface StreamPlaybackSync {
-  /** Current spoiler delay (measured or default). */
+  /** Current spoiler delay (measured or default; YouTube: fixed per latency mode). */
   delayMs: number;
   /** True while nothing new may be released (paused, buffering, reconnecting). */
   hold: boolean;
   /** True while the live picture (with its score) is on screen. */
   live: boolean;
+}
+
+export interface StreamPlayerProps {
+  stream: MatchStream; score?: StreamOverlayScore; onRetry: () => void; onClose?: () => void;
+  guardScore?: boolean; panelsSynced?: boolean; onSync?: (sync: StreamPlaybackSync) => void;
 }
 
 /**
@@ -53,11 +63,19 @@ export interface StreamPlaybackSync {
  * `guardScore={false}`: the caller passes a score it has already guarded
  * (or the viewer chose "Show live score"). `onSync` reports the delay so a
  * screen can hold its panels back too; `panelsSynced` changes the caption to say so.
+ *
+ * YouTube streams (`provider === 'YOUTUBE'`) use the YouTube player instead,
+ * with the score bar below it (nothing may cover YouTube's player) and a fixed
+ * spoiler delay per latency mode; Cloudflare streams are unchanged.
  */
-export function StreamPlayer({ stream, score, onRetry, onClose, guardScore = true, panelsSynced = false, onSync }: {
-  stream: MatchStream; score?: StreamOverlayScore; onRetry: () => void; onClose?: () => void;
-  guardScore?: boolean; panelsSynced?: boolean; onSync?: (sync: StreamPlaybackSync) => void;
-}) {
+export function StreamPlayer(props: StreamPlayerProps) {
+  if (props.stream.provider === 'YOUTUBE') {
+    return <YouTubeStreamPlayer key={`${props.stream.id}:${props.stream.youtube?.videoId ?? ''}`} {...props} />;
+  }
+  return <CloudflareStreamPlayer {...props} />;
+}
+
+function CloudflareStreamPlayer({ stream, score, onRetry, onClose, guardScore = true, panelsSynced = false, onSync }: StreamPlayerProps) {
   const hlsSupported = useMemo(browserPlaysHls, []);
   const [playerError, setPlayerError] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -113,8 +131,10 @@ export function StreamPlayer({ stream, score, onRetry, onClose, guardScore = tru
   }, []);
 
   const hold = !playing || view.kind !== 'live';
-  const guardedScore = useSpoilerGuardedSnapshot<StreamOverlayScore>(view.showScoreBug && guardScore ? score : undefined, delay.ms, hold);
-  const shownScore = guardScore ? guardedScore : view.showScoreBug ? score : undefined;
+  // Score drawn into the video by the streaming phone: never draw a second bar.
+  const overlayScore = view.showScoreBug && !stream.burnedInScore;
+  const guardedScore = useSpoilerGuardedSnapshot<StreamOverlayScore>(overlayScore && guardScore ? score : undefined, delay.ms, hold);
+  const shownScore = !overlayScore ? undefined : guardScore ? guardedScore : score;
   // "live" follows the stream, not the overlay: a signed stream that is still
   // connecting hides the overlay but must keep the page's panels guarded.
   const videoLive = view.kind === 'live' || view.kind === 'reconnecting';
@@ -158,6 +178,101 @@ export function StreamPlayer({ stream, score, onRetry, onClose, guardScore = tru
   </View>;
 }
 
+function openExternal(url: string) {
+  void Linking.openURL(url).catch(() => undefined);
+}
+
+/**
+ * YouTube delivery: the embedded YouTube player when allowed, else a "Watch on
+ * YouTube" card. Our score bar sits below the player, never over it (YouTube
+ * policy), and is held back by YouTube's typical delay for the latency mode
+ * (we cannot measure inside YouTube's player). Burned-in score: no bar of our
+ * own, but `onSync` still reports the delay so the page's panels stay held.
+ */
+function YouTubeStreamPlayer({ stream, score, onRetry, onClose, guardScore = true, panelsSynced = false, onSync }: StreamPlayerProps) {
+  const [playerError, setPlayerError] = useState<YouTubePlayerErrorKind>();
+  const [attempt, setAttempt] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const auth = useAuth();
+  const [reportOpen, setReportOpen] = useState(false);
+  const canReport = canReportStream({ liveVideoEnabled: isLiveVideoEnabled(), signedIn: Boolean(auth.session) });
+  const view = youtubeViewState(stream, { playerError });
+  const delayMs = youtubeSpoilerDelayMs(stream.youtube?.latency);
+  const hold = youtubeHold(view, playing);
+  const guardedScore = useSpoilerGuardedSnapshot<StreamOverlayScore>(view.showScoreBar && guardScore ? score : undefined, delayMs, hold);
+  const shownScore = guardScore ? guardedScore : view.showScoreBar ? score : undefined;
+  const videoLive = view.phase === 'live';
+  useEffect(() => { onSync?.({ delayMs, hold, live: videoLive }); }, [delayMs, hold, onSync, videoLive]);
+
+  const onPlayerEvent = useCallback((event: YouTubePlayerEvent) => {
+    switch (event.type) {
+      case 'ready': return;
+      case 'playing': setPlaying(true); setAutoplayBlocked(false); return;
+      case 'autoplayBlocked': setPlaying(false); setAutoplayBlocked(true); return;
+      case 'error': setPlaying(false); setPlayerError(event.error); return;
+      default: setPlaying(false);
+    }
+  }, []);
+  const retry = () => {
+    setPlayerError(undefined);
+    setPlaying(false);
+    setAttempt(value => value + 1);
+    onRetry();
+  };
+  const seconds = Math.round(delayMs / 1000);
+  const reconnecting = stream.status === 'RECONNECTING';
+  const caption = view.phase === 'recording' ? 'Recording of this match on YouTube'
+    : !videoLive ? panelsSynced ? 'Live score' : 'Panels below are live data'
+      : [
+        reconnecting ? 'Camera reconnecting' : undefined,
+        autoplayBlocked && view.kind === 'embed' ? 'Tap play to start' : undefined,
+        stream.burnedInScore
+          ? panelsSynced ? `Score is in the video · panels held ~${seconds} s to match` : 'Score is in the video · panels below are live data'
+          : panelsSynced ? `Score synced to video (~${seconds} s behind)` : `Score bar synced to video (~${seconds} s behind) · panels below are live data`,
+      ].filter(Boolean).join(' · ');
+  const channel = stream.youtube?.channelTitle;
+
+  return <View style={styles.frame}>
+    <View style={[styles.video, styles.youtubeVideo]} accessibilityLabel={view.phase === 'recording' ? 'Match recording on YouTube' : 'Live match video on YouTube'}>
+      {view.kind === 'embed' && view.videoId
+        ? <YouTubePlayer key={`${view.videoId}#${attempt}`} videoId={view.videoId} onEvent={onPlayerEvent}
+          accessibilityLabel={view.phase === 'recording' ? 'YouTube player, match recording' : 'YouTube player, live match video'} />
+        : <View style={styles.message} accessibilityLiveRegion="polite">
+          <Text variant="h3" style={styles.messageTitle} accessibilityRole="header">{view.title}</Text>
+          {view.detail ? <Text variant="caption" tone="muted" style={styles.messageDetail}>{view.detail}</Text> : null}
+          {view.kind === 'linkOut' && channel ? <Text variant="caption" tone="muted" style={styles.messageDetail}>On {channel}</Text> : null}
+          {view.kind === 'linkOut' && view.watchUrl ? <View style={styles.linkOutActions}>
+            <Button title="Watch on YouTube" size="sm" accessibilityLabel="Watch this match on YouTube" onPress={() => openExternal(view.watchUrl!)} />
+            {view.retry ? <Button title="Retry" size="sm" variant="secondary" accessibilityLabel="Retry the video here" onPress={retry} /> : null}
+          </View> : null}
+        </View>}
+    </View>
+    {view.showScoreBar && shownScore ? isRacquetScore(shownScore)
+      ? <View style={styles.racquetBelow}><RacquetScoreBug score={shownScore} /></View>
+      : <StreamScoreBug snapshot={shownScore} placement="below" /> : null}
+    <View style={styles.caption}>
+      {videoLive ? <LivePill label="LIVE VIDEO" /> : <Text style={styles.captionBadge}>{view.badge}</Text>}
+      <Text style={styles.captionText} numberOfLines={2}>{caption}</Text>
+      {canReport ? <Pressable accessibilityRole="button" accessibilityLabel="Report this stream" onPress={() => setReportOpen(true)} hitSlop={8} style={({ pressed }) => [styles.close, pressed && { opacity: 0.7 }]}>
+        <Text style={styles.closeText}>Report</Text>
+      </Pressable> : null}
+      {onClose ? <Pressable accessibilityRole="button" accessibilityLabel="Close video and stop watching" onPress={onClose} hitSlop={8} style={({ pressed }) => [styles.close, pressed && { opacity: 0.7 }]}>
+        <Text style={styles.closeText}>✕ Close video</Text>
+      </Pressable> : null}
+    </View>
+    <View style={styles.attribution}>
+      <Text style={styles.attributionText}>
+        Video by YouTube. Watching means you agree to the{' '}
+        <Text style={styles.attributionLink} accessibilityRole="link" onPress={() => openExternal(YOUTUBE_TERMS_URL)}>YouTube Terms of Service</Text>
+        {' · '}
+        <Text style={styles.attributionLink} accessibilityRole="link" onPress={() => openExternal(GOOGLE_PRIVACY_URL)}>Google Privacy Policy</Text>
+      </Text>
+    </View>
+    {canReport ? <StreamReportSheet streamId={stream.id} sport={stream.sport} visible={reportOpen} onClose={() => setReportOpen(false)} /> : null}
+  </View>;
+}
+
 function VideoSurface({ source, live, onError, onPlayingChange, onLatency, onShape, fullscreenOrientation }: {
   source: string; live: boolean; onError: () => void; onPlayingChange: (playing: boolean) => void; onLatency: (sample: LatencySample) => void;
   onShape: (shape: VideoFrameShape) => void; fullscreenOrientation: VideoFrameShape['fullscreenOrientation'];
@@ -196,6 +311,13 @@ const styles = StyleSheet.create({
   messageDetail: { textAlign: 'center' },
   spinner: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
   racquetBug: { position: 'absolute', left: 8, bottom: 8, maxWidth: '64%' },
+  // YouTube: 16:9, never below YouTube's 200x200 minimum, nothing layered on top.
+  youtubeVideo: { aspectRatio: 16 / 9, maxWidth: 720, minHeight: YOUTUBE_PLAYER_MIN_SIZE, minWidth: YOUTUBE_PLAYER_MIN_SIZE },
+  racquetBelow: { paddingHorizontal: 8, paddingVertical: 6, backgroundColor: '#07100b', alignItems: 'flex-start' },
+  linkOutActions: { flexDirection: 'row', gap: 8, marginTop: 10 },
+  attribution: { paddingHorizontal: 18, paddingBottom: 7, backgroundColor: colors.bg },
+  attributionText: { fontFamily: fonts.mono, fontSize: 9, lineHeight: 13, letterSpacing: 0.3, color: colors.textDim },
+  attributionLink: { fontFamily: fonts.mono, fontSize: 9, color: colors.accent, textDecorationLine: 'underline' },
   caption: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 18, paddingVertical: 7, backgroundColor: colors.bg },
   captionBadge: { fontFamily: fonts.mono, fontSize: 9, letterSpacing: 1.4, color: colors.textMuted, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999, borderWidth: 1, borderColor: colors.border },
   close: { minHeight: 32, justifyContent: 'center', paddingHorizontal: 10, borderRadius: 999, borderWidth: 1, borderColor: colors.border },

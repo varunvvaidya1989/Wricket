@@ -60,4 +60,7 @@ export const MAX_WEBHOOK_BYTES = 65536;
 /** Server-side row columns. Never send provider_input_id, created_by or the other server-only columns to clients. */
 export const STREAM_ROW_COLUMNS =
   'id, match_id, sport_scoring_match_id, sport, status, visibility, playback_url, replay_url, recording_id, provider_input_id, created_by, billing_owner_id, '
-  + 'started_at, ended_at, created_at, status_changed_at, end_reason, end_note, ended_by, last_error_code, last_error_at';
+  + 'started_at, ended_at, created_at, status_changed_at, end_reason, end_note, ended_by, last_error_code, last_error_at, '
+  // YouTube (20261217090000_youtube_streaming.sql). youtube_stream_id, youtube_connection_id and youtube_made_for_kids are server only.
+  + 'provider, youtube_video_id, youtube_stream_id, youtube_channel_kind, youtube_channel_title, youtube_embeddable, youtube_latency, '
+  + 'burned_in_score, youtube_connection_id, youtube_made_for_kids';

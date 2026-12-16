@@ -90,6 +90,7 @@ describe('backend constants', () => {
     expect(STREAM_FUNCTIONS).toEqual({
       create: 'stream-create', credentials: 'stream-credentials', end: 'stream-end', webhook: 'stream-webhook',
       playback: 'stream-playback', adminEnd: 'stream-admin-end',
+      youtubeConnect: 'youtube-connect', youtubeCallback: 'youtube-oauth-callback',
     });
     for (const visibility of STREAM_VISIBILITIES as readonly StreamVisibility[]) expect(requiresSignedPlayback(visibility)).toBe(contractRequiresSigned(visibility));
     expect(STREAM_END_REASONS).toEqual(['USER', 'ADMIN', 'ALLOWANCE', 'EXPIRED', 'PROVIDER']);

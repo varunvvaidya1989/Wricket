@@ -1,0 +1,35 @@
+SportStage fork of react-native-nitro-rtmp-publisher
+====================================================
+
+This directory is a modified copy of react-native-nitro-rtmp-publisher 1.0.4
+(https://github.com/Fluxlabs-tech/react-native-nitro-rtmp-publisher),
+Copyright (c) 2026 fluxlabs, distributed under the MIT License (see LICENSE, kept
+unchanged). The package name is unchanged so app imports, the Expo config
+plugin and its podspec paths keep working; the version is 1.0.4-sportstage.1.
+
+Changes made by SportStage (2026-12):
+
+- Spec (src/specs/RtmpPublisher.nitro.ts, lib/specs/RtmpPublisher.nitro.d.ts):
+  new view methods setOverlay(path, x, y, width, height) and clearOverlay().
+- nitrogen/generated: regenerated with nitrogen 0.37.2 (matches
+  react-native-nitro-modules 0.37.2). Besides the two methods, the output
+  differs from the published 1.0.4 output only by generator-version changes.
+- Android:
+  - new HybridRtmpPublisherView+Overlay.kt: RootEncoder ImageObjectFilterRender
+    overlay; PNG decoded on a background thread; own bitmap copy kept (the
+    texture loader recycles its input); latest call wins; re-attached after
+    every startPreview; files in the app cache dir are deleted after decoding;
+    updates after the view is dropped are discarded (no executor resubmission).
+  - HybridRtmpPublisherView.kt: overlay state fields, setOverlay/clearOverlay,
+    re-attach in startPreviewInternal, reset on stopPreview/surfaceDestroyed,
+    release on onDropView; beauty filter uses addFilter(0, f) instead of
+    setFilter(f) so it no longer replaces the overlay.
+- iOS (not device-tested):
+  - new HybridRtmpPublisherView+Overlay.swift: HaishinKit ImageScreenObject on
+    mixer.screen, offscreen mode + GPU renderer, image redrawn at the target
+    pixel size; updates carry a sequence number so a stale Task never
+    overwrites a newer one; files in the temporary/caches dirs deleted after
+    decoding.
+  - HybridRtmpPublisherView+Capture.swift: screen.size kept in sync on every
+    prepareVideo; orientedEncodedSize() made internal.
+  - HybridRtmpPublisherView.swift: overlay state properties.

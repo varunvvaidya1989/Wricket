@@ -54,6 +54,90 @@ export interface MatchStream {
   createdAt: string;
   /** Why the stream ended, once ENDED or FAILED. */
   endReason?: StreamEndReason;
+  /** Where the video is delivered. Undefined on older rows means CLOUDFLARE. */
+  provider?: StreamProvider;
+  /** YouTube streams: the video id to embed, and whose channel carries it. */
+  youtube?: YouTubeStreamInfo;
+  /** The score is drawn into the video frames (phase 2): players hide their own score bar. */
+  burnedInScore?: boolean;
+}
+
+/**
+ * CLOUDFLARE: Cloudflare Stream (all audiences; signed playback for non-public).
+ * YOUTUBE: the phone streams RTMPS straight to YouTube; PUBLIC streams only.
+ * See docs/streaming/youtube-streaming-requirements.md.
+ */
+export type StreamProvider = 'CLOUDFLARE' | 'YOUTUBE';
+
+/** ORGANISER: the match owner's connected channel. SPORTSTAGE: the platform fallback channel. */
+export type YouTubeChannelKind = 'ORGANISER' | 'SPORTSTAGE';
+
+export interface YouTubeStreamInfo {
+  videoId: string;
+  channelKind: YouTubeChannelKind;
+  channelTitle?: string;
+  /** False when the player must link out ("Watch on YouTube") instead of embedding. */
+  embeddable: boolean;
+  /** Watch URL on youtube.com. */
+  watchUrl: string;
+  latency: YouTubeLatency;
+}
+
+export type YouTubeLatency = 'normal' | 'low' | 'ultraLow';
+
+/**
+ * Typical viewer delay per YouTube latency mode, for the spoiler guard when the
+ * score is not burned into the video (we cannot measure inside YouTube's player).
+ */
+export const YOUTUBE_SPOILER_DELAY_MS: Record<YouTubeLatency, number> = {
+  normal: 25_000,
+  low: 10_000,
+  ultraLow: 5_000,
+};
+
+/** youtube-connect request. `returnTo` picks the deep link (native) or /account (web) after Google. */
+export interface YouTubeConnectRequest {
+  /**
+   * `complete`: the signed-in user claims the connection the OAuth callback
+   * saved as pending, with the one-time `nonce` from the return link. A
+   * connection is never used until the same account completes it (stops a
+   * consent link started by someone else attaching your channel to them).
+   */
+  action: 'start' | 'status' | 'refresh' | 'disconnect' | 'complete';
+  returnTo?: 'native' | 'web';
+  nonce?: string;
+}
+
+/** youtube-connect `start`: the Google consent URL (always https://accounts.google.com). */
+export interface YouTubeConnectStartResponse { url: string; expiresAt: string }
+
+/**
+ * Status the OAuth callback sends back: `sportstage://youtube-connected?status=…&nonce=…`
+ * (native) or `/account?youtube=…&nonce=…` (web). With a nonce the app must call
+ * `complete` before the connection takes effect.
+ */
+export type YouTubeConnectResult =
+  | 'connected' | 'embed_not_ready' | 'not_live_enabled' | 'blocked' | 'check_failed'
+  | 'cancelled' | 'missing_scope' | 'no_channel' | 'error';
+
+/** The signed-in user's YouTube connection, as the app sees it (never tokens). */
+export interface YouTubeConnection {
+  status: 'NOT_CONNECTED' | 'CONNECTED' | 'NEEDS_RECONNECT';
+  channelId?: string;
+  channelTitle?: string;
+  /** Result of the live readiness check at connect/refresh time. */
+  liveReady?: boolean;
+  embedReady?: boolean;
+  /** Live streaming blocked by YouTube: never fall back to the SportStage channel. */
+  liveBlocked?: boolean;
+  connectedAt?: string;
+  /**
+   * Server switch: YouTube delivery is offered at all (Google credentials set,
+   * feature on). False or missing → the app does not offer "Stream to YouTube".
+   */
+  serviceAvailable?: boolean;
+  /** The SportStage fallback channel can take a stream now (enabled and under its cap). */
+  fallbackAvailable?: boolean;
 }
 
 /**
@@ -72,8 +156,12 @@ export function requiresSignedPlayback(visibility: StreamVisibility): boolean {
   return visibility !== 'PUBLIC';
 }
 
-/** Edge Function names. All require a signed-in user. */
+/** Edge Function names. All require a signed-in user (except the OAuth callback). */
 export const STREAM_FUNCTIONS = {
+  /** YouTube: start OAuth (returns the Google consent URL), get status, disconnect. */
+  youtubeConnect: 'youtube-connect',
+  /** YouTube: OAuth redirect target (code exchange, token storage, readiness check). */
+  youtubeCallback: 'youtube-oauth-callback',
   create: 'stream-create',
   credentials: 'stream-credentials',
   end: 'stream-end',
@@ -90,6 +178,18 @@ export interface CreateStreamRequest {
   visibility: StreamVisibility;
   /** Defaults to CRICKET, so older apps keep working. */
   sport?: StreamSport;
+  /**
+   * Ask for YouTube delivery (PUBLIC only). The server decides the channel
+   * (organiser's, else the SportStage fallback) and may refuse. Omitted =
+   * CLOUDFLARE, so older apps keep working.
+   */
+  provider?: StreamProvider;
+  /** YouTube: the organiser's made-for-kids declaration (COPPA). Required when provider is YOUTUBE. */
+  madeForKids?: boolean;
+  /** YouTube: requested latency; default 'low'. */
+  latency?: YouTubeLatency;
+  /** The phone will draw the score into the video (phase 2). */
+  burnedInScore?: boolean;
 }
 
 /**
@@ -158,7 +258,9 @@ export type StreamErrorCode =
   | 'MINUTES_BUDGET_EXCEEDED'
   | 'RATE_LIMITED'
   /** stream-create: this sport cannot go live yet (see STREAMING_SPORTS). */
-  | 'SPORT_NOT_AVAILABLE';
+  | 'SPORT_NOT_AVAILABLE'
+  /** YouTube delivery refused: blocked channel, no channel and fallback unavailable/full, or not PUBLIC. */
+  | 'YOUTUBE_UNAVAILABLE';
 
 /**
  * Publisher quality profiles (plan §4). 4-second keyframes: Cloudflare ends ingest
@@ -225,6 +327,12 @@ export interface RacquetScoreSnapshot {
   context?: string;
   winnerName?: string;
 }
+
+/**
+ * Score drawn into the video (phase 2) is public and permanent on YouTube:
+ * team/side names only, never player names (product decision 2026-12-15).
+ */
+export const BURNED_IN_SCORE_NAMES = 'TEAMS_ONLY' as const;
 
 /** Safety limits (plan §7). */
 export const STREAM_LIMITS = {

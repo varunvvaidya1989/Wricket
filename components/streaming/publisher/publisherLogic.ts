@@ -284,3 +284,24 @@ export function endedCopy(reason: PublisherEndReason | undefined, periodEndsAt: 
       return { overline: 'STREAM ENDED' };
   }
 }
+
+/** The overlay methods of the forked publisher (SportStage fork of react-native-nitro-rtmp-publisher). */
+export interface OverlayMethods {
+  setOverlay(path: string, x: number, y: number, width: number, height: number): void;
+  clearOverlay(): void;
+}
+
+/**
+ * The native view's overlay methods when this phone may burn the score into
+ * the video: Android only (iOS is implemented natively but not device-tested),
+ * and only with the forked library (the registry 1.0.4 build has no such methods).
+ */
+export function overlayMethods(os: string, view: object): OverlayMethods | undefined {
+  if (os !== 'android') return undefined;
+  const candidate = view as Partial<OverlayMethods>;
+  if (typeof candidate.setOverlay !== 'function' || typeof candidate.clearOverlay !== 'function') return undefined;
+  return {
+    setOverlay: (path, x, y, width, height) => candidate.setOverlay!.call(view, path, x, y, width, height),
+    clearOverlay: () => candidate.clearOverlay!.call(view),
+  };
+}

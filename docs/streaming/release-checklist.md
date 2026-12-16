@@ -12,6 +12,10 @@ Everything here must be done before live video is switched on for the public (`E
 - Verify signed live playback and replay on staging. Decide whether to restrict or remove older non-public recordings with unsigned URLs before rollout.
 - Verify private feed delivery while the public channels used by the original scoring path remain enabled.
 
+## YouTube streaming (when released)
+
+Secrets: `YOUTUBE_ENABLED` ('true' turns YouTube delivery on), `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REDIRECT_URI`, `YOUTUBE_TOKEN_KEY`, `YOUTUBE_FALLBACK_REFRESH_TOKEN`, `YOUTUBE_FALLBACK_ENABLED`, optional `YOUTUBE_WEB_RETURN_URL`. Order: migration `20261217090000`, then all stream functions plus `youtube-connect` and `youtube-oauth-callback`, then builds. Setup steps: [backend setup](backend-setup.md).
+
 ## Store declarations
 - **Google Play**: declare CAMERA, RECORD_AUDIO and the foreground service type (camera/microphone) used while streaming in the Play Console; update the Data safety form (audio and video are captured and sent to a video provider, not stored on device); explain the foreground service with a short video if Play asks.
 - **App Store**: camera and microphone purpose strings (in `app.config.ts`); background audio mode only if used; App Privacy answers for audio and video data; note that live content is user-generated and can be reported.
