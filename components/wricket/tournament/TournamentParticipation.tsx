@@ -15,8 +15,8 @@ export function useRegistrationQuestions(tournamentId: string) {
   const [error, setError] = useState<string>(); const [ready, setReady] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useFocusEffect(useCallback(() => {
-    void attempt; // Restart the request when the user retries.
-    let active = true; setReady(false); setError(undefined);
+    // Read `attempt` for real: the React compiler drops dependencies the callback does not use.
+    let active = attempt >= 0; setReady(false); setError(undefined);
     void api.questions(tournamentId).then(rows => { if (active) { setQuestions(rows); setReady(true); } }).catch(cause => { if (active) setError(message(cause)); });
     return () => { active = false; };
   }, [tournamentId, attempt]));
@@ -59,7 +59,10 @@ export function TournamentFormEditor({ tournamentId, locked }: { tournamentId: s
   </Card>;
 }
 
-export function TournamentAllocationManagement({ tournamentId, applications, onChanged }: { tournamentId: string; applications: PlayerRegistration[]; onChanged: () => Promise<void> }) {
+export function TournamentAllocationManagement({ tournamentId, applications, onChanged, renderActions }: {
+  tournamentId: string; applications: PlayerRegistration[]; onChanged: () => Promise<void>;
+  renderActions?: (registration: PlayerRegistration, teamName?: string) => React.ReactNode;
+}) {
   const [teams, setTeams] = useState<{ id: string; name: string }[]>([]); const [allocations, setAllocations] = useState<PlayerAllocation[]>([]);
   const [loading, setLoading] = useState(true); const [busy, setBusy] = useState(false); const gate = useRef(false); const [error, setError] = useState<string>();
   const [selectedId, setSelectedId] = useState<string>(); const [teamId, setTeamId] = useState<string>(); const [captain, setCaptain] = useState(false); const [icon, setIcon] = useState(false);
@@ -76,6 +79,7 @@ export function TournamentAllocationManagement({ tournamentId, applications, onC
           {!teams.length ? <Text variant="caption" tone="muted">Create placeholder teams in Teams & rosters first.</Text> : null}
           <View style={styles.actions}><Button title={captain ? 'Captain label on' : 'Captain label off'} size="sm" variant={captain ? 'primary' : 'secondary'} disabled={busy} onPress={() => setCaptain(!captain)} /><Button title={icon ? 'Icon label on' : 'Icon label off'} size="sm" variant={icon ? 'primary' : 'secondary'} disabled={busy} onPress={() => setIcon(!icon)} /></View>
           <Button title={`Save allocation for ${name}`} disabled={!teamId} loading={busy} onPress={() => void run(() => api.allocate(row.id, teamId!, captain, icon))} /><Button title="Cancel allocation" variant="ghost" disabled={busy} onPress={() => setSelectedId(undefined)} /></> : <View style={styles.actions}><Button title={`Allocate ${name}`} variant="secondary" size="sm" disabled={busy} onPress={() => { setSelectedId(row.id); setTeamId(allocation?.team_id); setCaptain(allocation?.captain_label ?? false); setIcon(allocation?.icon_label ?? false); }} />{allocation ? <Button title={`Unassign ${name}`} variant="ghost" size="sm" disabled={busy} onPress={() => void run(() => api.allocate(row.id, null))} /> : null}</View>}
+        {selectedId === row.id ? null : renderActions?.(row, teams.find(team => team.id === allocation?.team_id)?.name)}
       </View>;
     })}
   </Card>;

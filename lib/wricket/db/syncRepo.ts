@@ -338,3 +338,14 @@ function entityTable(entityType: Exclude<SyncOutboxItem['entityType'], 'TEAM_PLA
   if (entityType === 'TEAM') return 'teams';
   return 'users';
 }
+
+/** Removes local roster rows that are no longer in the cloud roster. */
+export async function keepCloudTeamPlayers(teamCloudId: string, playerCloudIds: readonly string[]): Promise<void> {
+  const db = await getDb();
+  await db.runAsync(
+    `DELETE FROM team_players
+     WHERE team_id = (SELECT id FROM teams WHERE cloud_id = ?)
+       AND user_id NOT IN (SELECT id FROM users WHERE cloud_id IN (${playerCloudIds.map(() => '?').join(', ')}))`,
+    teamCloudId, ...playerCloudIds,
+  );
+}

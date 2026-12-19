@@ -12,7 +12,7 @@ export interface TournamentTeamApplication {
   team_name_snapshot: string;
   contact_phone: string;
   applicant_note: string;
-  status: RegistrationStatus;
+  status: Exclude<RegistrationStatus, 'BACKED_OUT'>;
   payment_required: boolean;
   payment_status: RegistrationPayment;
   entry_team_id: string | null;

@@ -2,7 +2,8 @@ export type SportPlatformFeatureKey =
   | 'cloud_competitions'
   | 'follows_and_insights'
   | 'offline_scoring'
-  | 'public_live';
+  | 'public_live'
+  | 'tournament_excel_import';
 
 export interface SportFeatureFlag {
   config: Record<string, unknown>;
@@ -17,6 +18,7 @@ export const supportedFeatureKeys = new Set<SportPlatformFeatureKey>([
   'follows_and_insights',
   'offline_scoring',
   'public_live',
+  'tournament_excel_import',
 ]);
 
 function rolloutBucket(subjectId: string): number {

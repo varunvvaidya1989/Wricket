@@ -1,17 +1,20 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Button } from '@/components/wricket/ui/Button';
 import { Card } from '@/components/wricket/ui/Card';
 import { Text } from '@/components/wricket/ui/Text';
 import { StateNotice } from '@/components/wricket/ui/StateNotice';
 import { DesignIcon } from '@/components/wricket/ui/DesignIcon';
+import { Input, RolePicker } from './RegistrationFields';
+import { BackedOutPlayers, PlayerChangeActions, usePlayerChanges } from './TournamentPlayerChanges';
 import { TournamentEntryModePicker } from './TournamentEntryModePicker';
 import { TournamentTeamApplicationManagement } from './TournamentTeamEntry';
 import { RegistrationQuestions, RegistrationAnswerSummary, TournamentFormEditor, TournamentAllocationManagement, useRegistrationQuestions } from './TournamentParticipation';
 import { tournamentParticipationApi, type PlayerAllocation } from '@/lib/supabase/tournamentParticipationApi';
 import { tournamentTeamEntryApi, type TournamentRosterPlayer } from '@/lib/supabase/tournamentTeamEntryApi';
-import { colors, fonts } from '@/lib/wricket/presentation/design';
+import { useSportFeatureFlag } from '@/hooks/useSportFeatureFlag';
+import { colors } from '@/lib/wricket/presentation/design';
 import type { PlayerRole } from '@/lib/wricket/domain/types';
 import type { PublicTournamentDirectory } from '@/lib/supabase/tournamentGuestWorkspace';
 import {
@@ -19,7 +22,7 @@ import {
   type PlayerRegistration, type RegisteredTournamentPlayer, type RegistrationSettings,
 } from '@/lib/supabase/tournamentRegistrationApi';
 
-const statusLabel = { PENDING: 'Pending review', APPROVED: 'Approved', REJECTED: 'Rejected', WITHDRAWN: 'Withdrawn' };
+const statusLabel = { PENDING: 'Pending review', APPROVED: 'Approved', REJECTED: 'Rejected', WITHDRAWN: 'Withdrawn', BACKED_OUT: 'Backed out' };
 const errorMessage = (cause: unknown) => cause && typeof cause === 'object' && 'message' in cause ? String(cause.message) : 'Could not update registrations. Try again.';
 
 function DirectoryHeading({ roster }: { roster: boolean }) {
@@ -130,7 +133,7 @@ export function TournamentPlayers({ tournamentId, accountId, owner }: { tourname
           <Text variant="h3" style={{ marginTop: 10 }}>{statusLabel[application.status]}</Text>
           <Text variant="caption" tone="muted" style={{ marginTop: 6 }}>Payment: {PAYMENT_LABELS[application.payment_status]} · {PLAYING_ROLE_LABELS[application.playing_role]}</Text>
           <RegistrationAnswerSummary questions={form.questions} answers={application.custom_answers} />
-          {allocation ? <Text variant="caption" tone="accent" style={{ marginTop: 10 }}>Assigned to {data.teams.find(team => team.id === allocation.team_id)?.name ?? 'a team'}. Contact the organiser before withdrawing.</Text>
+          {allocation && application.status === 'APPROVED' ? <Text variant="caption" tone="accent" style={{ marginTop: 10 }}>Assigned to {data.teams.find(team => team.id === allocation.team_id)?.name ?? 'a team'}. Contact the organiser before withdrawing.</Text>
             : (application.status === 'PENDING' || application.status === 'APPROVED') && (confirmWithdraw === application.id
               ? <View style={styles.actions}>
                 <Text variant="caption">Withdraw this tournament application?</Text>
@@ -161,6 +164,11 @@ export function TournamentPlayers({ tournamentId, accountId, owner }: { tourname
 export function TournamentRegistrationManagement({ tournamentId, accountId, teamCount, onTeamsChanged }: { tournamentId: string; accountId: string; teamCount: number; onTeamsChanged: () => Promise<void> }) {
   const form = useRegistrationQuestions(tournamentId);
   const data = useRegistrationData(tournamentId, accountId, true);
+  const router = useRouter();
+  const { enabled: importEnabled } = useSportFeatureFlag('tournament_excel_import', 'CRICKET', accountId);
+  const poolSaved = importEnabled && data.settings?.entry_mode === 'PLAYER_POOL';
+  const changes = usePlayerChanges(tournamentId, poolSaved, data.applications);
+  const refreshPlayers = async () => { await onTeamsChanged(); await data.run(async () => undefined); };
   const [draft, setDraft] = useState<RegistrationSettings | null>(null);
   const [published, setPublished] = useState(false);
   const [filter, setFilter] = useState<'ALL' | 'PENDING'>('PENDING');
@@ -184,14 +192,21 @@ export function TournamentRegistrationManagement({ tournamentId, accountId, team
       <Text variant="caption" tone="muted">Entry mode locks when applications or teams exist. Fee requirements lock after the first application.</Text>
       <TournamentFormEditor tournamentId={tournamentId} locked={data.applicationCount > 0} />
       {draft.entry_mode === 'PLAYER_POOL' ? <>
-        <TournamentAllocationManagement tournamentId={tournamentId} applications={data.applications} onChanged={async () => { await onTeamsChanged(); await data.run(async () => undefined); }} />
+        {poolSaved ? <Card style={{ gap: 12 }}>
+          <Text variant="h3">Import players from Excel</Text>
+          <Text variant="caption" tone="muted">Add many players at once from your own file or the SportStage template.</Text>
+          <Button title="Import players" variant="secondary" disabled={data.busy} onPress={() => router.push({ pathname: '/wricket/tournament/[id]/import', params: { id: tournamentId } })} />
+        </Card> : null}
+        <TournamentAllocationManagement tournamentId={tournamentId} applications={data.applications} onChanged={refreshPlayers}
+          renderActions={poolSaved ? (row, teamName) => <PlayerChangeActions registration={row} teamName={teamName} changes={changes} onChanged={refreshPlayers} /> : undefined} />
+        {poolSaved ? <BackedOutPlayers registrations={data.applications} allocations={data.allocations} teams={data.teams} changes={changes} onChanged={refreshPlayers} /> : null}
         <View><Text variant="overline" tone="muted">APPLICATIONS · {data.applications.length}</Text><View style={styles.actions}><Button title="Pending review" variant={filter === 'PENDING' ? 'primary' : 'secondary'} size="sm" onPress={() => setFilter('PENDING')} /><Button title="All applications" variant={filter === 'ALL' ? 'primary' : 'secondary'} size="sm" onPress={() => setFilter('ALL')} /></View></View>
         {!rows.length ? <StateNotice title="No applications to review" detail="Share your published tournament so players can request to join." /> : rows.map(row => <Card key={row.id} style={{ gap: 10 }}>
-          <Text variant="h3">{row.players?.display_name ?? 'Registered player'}</Text><Text variant="caption" tone="accent">{statusLabel[row.status]}</Text><Text variant="caption" tone="muted">{PLAYING_ROLE_LABELS[row.playing_role]} · {row.contact_phone}</Text>
+          <Text variant="h3">{row.players?.display_name ?? 'Registered player'}</Text><Text variant="caption" tone="accent">{statusLabel[row.status]}{row.account_id ? '' : ' · Imported'}</Text><Text variant="caption" tone="muted">{PLAYING_ROLE_LABELS[row.playing_role]} · {row.contact_phone}</Text>
           {row.applicant_note ? <Text variant="caption">{row.applicant_note}</Text> : null}
           <RegistrationAnswerSummary questions={form.questions} answers={row.custom_answers} />
           <Text variant="caption">Payment: {PAYMENT_LABELS[row.payment_status]}</Text>
-          {row.status !== 'WITHDRAWN' ? <View style={styles.actions}>
+          {row.status !== 'WITHDRAWN' && row.status !== 'BACKED_OUT' ? <View style={styles.actions}>
             {row.status !== 'APPROVED' ? <Button title="Approve" accessibilityLabel={`Approve ${row.players?.display_name ?? 'player'}`} size="sm" disabled={data.busy} onPress={() => void data.run(() => api.review(row.id, 'APPROVED'))} /> : null}
             {row.status !== 'REJECTED' ? <Button title="Reject" accessibilityLabel={`Reject ${row.players?.display_name ?? 'player'}`} size="sm" variant="danger" disabled={data.busy} onPress={() => void data.run(() => api.review(row.id, 'REJECTED'))} /> : null}
           </View> : null}
@@ -202,9 +217,6 @@ export function TournamentRegistrationManagement({ tournamentId, accountId, team
   </View>;
 }
 
-function Input({ label, ...props }: React.ComponentProps<typeof TextInput> & { label: string }) {
-  return <View style={{ gap: 7 }}><Text variant="overline" tone="muted">{label}</Text><TextInput {...props} accessibilityLabel={label} placeholderTextColor={colors.textDim} style={[styles.input, props.multiline && { minHeight: 88, textAlignVertical: 'top' }]} /></View>;
-}
 function RosterPlayerDirectory({ players }: { players: TournamentRosterPlayer[] }) {
   const router = useRouter(); const [search, setSearch] = useState(''); const [role, setRole] = useState<PlayerRole | 'ALL'>('ALL');
   const filtered = players.filter(player => player.display_name.toLowerCase().includes(search.trim().toLowerCase()) && (role === 'ALL' || player.playing_role === role));
@@ -215,15 +227,8 @@ function RosterPlayerDirectory({ players }: { players: TournamentRosterPlayer[] 
 function Toggle({ label, detail, value, disabled, onChange }: { label: string; detail: string; value: boolean; disabled?: boolean; onChange: (value: boolean) => void }) {
   return <Pressable accessibilityRole="switch" accessibilityLabel={label} aria-checked={value} accessibilityState={{ checked: value, disabled }} disabled={disabled} onPress={() => onChange(!value)} style={{ flexDirection: 'row', gap: 12, alignItems: 'center', opacity: disabled ? 0.55 : 1, minHeight: 44 }}><View style={{ flex: 1 }}><Text variant="bodyStrong">{label}</Text><Text variant="caption" tone="muted" style={{ marginTop: 4 }}>{detail}</Text></View><View style={{ width: 40, height: 23, borderRadius: 12, padding: 3, backgroundColor: value ? colors.accent : colors.borderStrong, alignItems: value ? 'flex-end' : 'flex-start' }}><View style={{ width: 17, height: 17, borderRadius: 9, backgroundColor: value ? colors.accentInk : colors.textMuted }} /></View></Pressable>;
 }
-function RolePicker<T extends PlayerRole | 'ALL'>({ value, onChange, all, disabled }: { value: T; onChange: (value: T) => void; all?: boolean; disabled?: boolean }) {
-  const items: (PlayerRole | 'ALL')[] = [...(all ? ['ALL' as const] : []), 'BAT', 'BOWL', 'AR', 'WK'];
-  return <ScrollView horizontal showsHorizontalScrollIndicator={false} accessibilityRole="radiogroup" accessibilityLabel={all ? 'Filter registered players' : 'Playing role'} contentContainerStyle={{ gap: 7 }}>
-    {items.map(item => <Pressable key={item} accessibilityRole="radio" accessibilityLabel={item === 'ALL' ? 'All roles' : PLAYING_ROLE_LABELS[item]} aria-checked={value === item} accessibilityState={{ checked: value === item, disabled }} disabled={disabled} onPress={() => onChange(item as T)} style={{ minHeight: 44, padding: 10, borderRadius: 9, borderWidth: 1, borderColor: value === item ? colors.accent : colors.border, backgroundColor: value === item ? colors.accentMuted : colors.surface }}><Text variant="caption" tone={value === item ? 'accent' : 'muted'}>{item === 'ALL' ? 'All roles' : PLAYING_ROLE_LABELS[item]}</Text></Pressable>)}
-  </ScrollView>;
-}
 const styles = StyleSheet.create({
   page: { gap: 18 },
-  input: { backgroundColor: colors.surface, color: colors.text, fontFamily: fonts.body, fontSize: 12, minHeight: 44, borderWidth: 1, borderColor: colors.borderStrong, borderRadius: 9, padding: 11 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginTop: 8 },
   playerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64, paddingVertical: 12, borderBottomWidth: 1, borderColor: colors.border },
   avatar: { width: 37, height: 37, borderRadius: 11, backgroundColor: colors.accentMuted, alignItems: 'center', justifyContent: 'center' },

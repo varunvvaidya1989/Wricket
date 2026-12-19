@@ -2,7 +2,7 @@ import { getSupabaseClient } from './client';
 import type { PlayerRole } from '@/lib/wricket/domain/types';
 
 export type TournamentEntryMode = 'PLAYER_POOL' | 'EXISTING_TEAMS';
-export type RegistrationStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN';
+export type RegistrationStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'WITHDRAWN' | 'BACKED_OUT';
 export type RegistrationPayment = 'NOT_REQUIRED' | 'PENDING' | 'DONE';
 export interface RegistrationSettings {
   tournament_id: string;
@@ -16,7 +16,8 @@ export interface RegistrationSettings {
 export interface PlayerRegistration {
   id: string;
   tournament_id: string;
-  account_id: string;
+  /** Null until an imported player claims the registration. */
+  account_id: string | null;
   player_id: string;
   playing_role: PlayerRole;
   contact_phone: string;
@@ -31,7 +32,7 @@ export interface PlayerRegistration {
 export interface RegisteredTournamentPlayer {
   registration_id: string;
   player_id: string;
-  account_id: string;
+  account_id: string | null;
   display_name: string;
   playing_role: PlayerRole;
   registered_at: string;
@@ -86,7 +87,7 @@ export const tournamentRegistrationApi = {
     if (error) throw error;
     return data;
   },
-  async review(id: string, status?: Exclude<RegistrationStatus, 'WITHDRAWN'>, payment?: RegistrationPayment): Promise<void> {
+  async review(id: string, status?: Exclude<RegistrationStatus, 'WITHDRAWN' | 'BACKED_OUT'>, payment?: RegistrationPayment): Promise<void> {
     const { error } = await getSupabaseClient().rpc('review_tournament_player_registration', {
       p_registration_id: id, p_status: status ?? null, p_payment_status: payment ?? null,
     });

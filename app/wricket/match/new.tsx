@@ -39,6 +39,7 @@ import { googleStaticMapUrl } from '@/lib/maps/googlePlaces';
 import { CricketToss } from '@/components/wricket/setup/CricketToss';
 import { MatchDateTimePicker } from '@/components/wricket/setup/MatchDateTimePicker';
 import { initialToss, tossReducer } from '@/lib/wricket/presentation/tossState';
+import { refreshTeamRoster } from '@/lib/wricket/sync/refreshTeamRoster';
 import { syncTournamentData } from '@/lib/wricket/sync/tournamentSync';
 import { newUuid } from '@/lib/wricket/db/ids';
 import {
@@ -269,6 +270,21 @@ export default function NewMatchScreen() {
     };
     void loadEligibility().catch(cause => showSetupError('Could not load roster roles', cause instanceof Error ? cause.message : 'Please try again.'));
   }, [teamA?.cloudId, teamB?.cloudId, showSetupError]);
+
+  // Backouts, replacements and moves change tournament rosters after the first sync.
+  useEffect(() => {
+    if (!tournamentId) return;
+    let active = true;
+    const refresh = async (id: string | undefined, cloudId: string | undefined, show: (players: User[]) => void) => {
+      if (!id || !cloudId) return;
+      await refreshTeamRoster(cloudId);
+      const players = await listTeamPlayers(id);
+      if (active) show(players);
+    };
+    // The saved roster stays usable offline; the server rechecks it when the match starts.
+    void Promise.all([refresh(teamA?.id, teamA?.cloudId, setPlayersA), refresh(teamB?.id, teamB?.cloudId, setPlayersB)]).catch(() => undefined);
+    return () => { active = false; };
+  }, [tournamentId, teamA?.id, teamA?.cloudId, teamB?.id, teamB?.cloudId]);
 
   useEffect(() => {
     if (tournamentMatchType !== 'GROUP') return;
