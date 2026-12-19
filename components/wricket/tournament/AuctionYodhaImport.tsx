@@ -9,7 +9,7 @@ import { DesignIcon } from '@/components/wricket/ui/DesignIcon';
 import { StateNotice } from '@/components/wricket/ui/StateNotice';
 import { Text } from '@/components/wricket/ui/Text';
 import {
-  auctionYodhaImportApi as api, type AuctionChoices, type AuctionImportResult, type AuctionPlayer, type AuctionPlayerStatus,
+  AuctionImportError, auctionYodhaImportApi as api, type AuctionChoices, type AuctionImportResult, type AuctionPlayer, type AuctionPlayerStatus,
   type AuctionPreview, type AuctionSummary,
 } from '@/lib/supabase/auctionYodhaImportApi';
 import { supabaseErrorMessage } from '@/lib/supabase/errorMessage';
@@ -38,8 +38,11 @@ const needsDetails = (status: AuctionPlayerStatus) => status.startsWith('INVALID
 const isSaved = (status: AuctionPlayerStatus) => ['NEW', 'ASSIGN', 'MOVE'].includes(status);
 const players = (count: number) => `${count} player${count === 1 ? '' : 's'}`;
 const NO_CHOICES: AuctionChoices = { teams: {}, players: {} };
-interface Failure { title: string; detail: string }
-const failure = (title: string, cause: unknown): Failure => ({ title, detail: supabaseErrorMessage(cause, 'Something went wrong. Try again.') });
+interface Failure { title: string; detail: string; needsPhone: boolean }
+const failure = (title: string, cause: unknown): Failure => ({
+  title, detail: supabaseErrorMessage(cause, 'Something went wrong. Try again.'),
+  needsPhone: cause instanceof AuctionImportError && cause.code === 'CONTACT_REQUIRED',
+});
 
 export function AuctionYodhaImport({ tournamentId }: { tournamentId: string }) {
   const router = useRouter();
@@ -99,11 +102,12 @@ export function AuctionYodhaImport({ tournamentId }: { tournamentId: string }) {
 
   if (!preview || !auctionId) return <View style={styles.page}>
     <Heading overline="AUCTIONYODHA" title="Bring in your auction squads."
-      detail="Shows completed auctions you organise on AuctionYodha. We find your account with your verified SportStage email or phone." />
+      detail="Shows completed auctions you organise on AuctionYodha. We find your account with your verified SportStage phone number." />
     {error ? <StateNotice error title={error.title} detail={error.detail}
       action={list ? undefined : { label: 'Try again', onPress: () => { setError(undefined); setAttempt(value => value + 1); } }} /> : null}
+    {error?.needsPhone ? <Button title="Verify phone number" onPress={() => router.push('/login-methods')} /> : null}
     {!list ? error ? null : <SportStageLoader variant="section" message="Finding your auctions" detail="Checking AuctionYodha" />
-      : !list.auctions.length ? <StateNotice title="No completed auctions" detail="Auctions appear here after you complete them in AuctionYodha." /> : null}
+      : !list.auctions.length ? <StateNotice title="No completed auctions" detail="Auctions appear here once they are completed and your AuctionYodha account organises or manages the tournament." /> : null}
     {list?.auctions.map(auction => <Card key={auction.auctionId} style={styles.card}>
       <Text variant="h3">{auction.tournamentName}</Text>
       <Text variant="caption" tone="muted">{[auction.auctionName, `${auction.teamCount} teams`, auction.date, auction.venue].filter(Boolean).join(' · ')}</Text>

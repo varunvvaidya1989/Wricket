@@ -85,9 +85,10 @@ beforeEach(async () => {
   squads = baseSquads();
   asked = [];
   users = {
-    owner: { id: OWNER, email: 'owner@example.com', email_confirmed_at: '2026-01-01', phone: '919876500099', phone_confirmed_at: null },
+    owner: { id: OWNER, email: 'owner@example.com', email_confirmed_at: '2026-01-01', phone: '919876500099', phone_confirmed_at: '2026-01-01' },
     stranger: { id: STRANGER, phone: '919000000001', phone_confirmed_at: '2026-01-01' },
-    unverified: { id: OWNER, email: 'owner@example.com', email_confirmed_at: null },
+    unverified: { id: OWNER, email: 'owner@example.com', email_confirmed_at: '2026-01-01', phone: '919876500099', phone_confirmed_at: null },
+    emailOnly: { id: OWNER, email: 'owner@example.com', email_confirmed_at: '2026-01-01' },
   };
   await db.exec(`
     delete from public.matches; delete from public.tournament_auction_links; delete from public.team_players; delete from public.teams;
@@ -97,10 +98,11 @@ beforeEach(async () => {
 });
 
 describe('who can import', () => {
-  it('sends AuctionYodha only contacts the login has verified, whatever the app sends', async () => {
-    await send({ action: 'list', contact: { email: 'someone@else.com' }, email: 'someone@else.com' });
-    expect(asked).toEqual([{ action: 'list', contact: { email: 'owner@example.com' } }]);
-    expect((await send({ action: 'list' }, 'unverified')).body.code).toBe('CONTACT_REQUIRED');
+  it('sends AuctionYodha only the phone the login has verified, whatever the app sends', async () => {
+    await send({ action: 'list', contact: { phone: '910000000000', email: 'someone@else.com' }, phone: '910000000000' });
+    expect(asked).toEqual([{ action: 'list', contact: { phone: '919876500099' } }]);
+    for (const user of ['unverified', 'emailOnly'] as const) expect((await send({ action: 'list' }, user)).body.code).toBe('CONTACT_REQUIRED');
+    expect(asked).toHaveLength(1);
   });
 
   it('refuses anyone who is not a SportStage organiser before asking AuctionYodha', async () => {

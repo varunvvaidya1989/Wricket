@@ -66,13 +66,15 @@ async function call(user, body) {
   return error ? { status: error.context.status, ...await error.context.json() } : data;
 }
 
-// The same organiser on both products by email; a second one only by phone.
-const [ayOwner, ayManager, ayOther] = await Promise.all([ayUser('owner'), ayUser('manager', { email: `${phone(80)}@phone.auctionyodha.local`, phone: `+91${phone(80)}`, phone_confirm: true }), ayUser('other')]);
-const owner = await ssUser('Bridge Owner', { address: email('owner') });
+// Accounts match by verified phone. The same email on another AuctionYodha account must not count.
+const [ayOwner, ayManager, ayOther] = await Promise.all([ayUser('owner', { email: `${phone(70)}@phone.auctionyodha.local`, phone: `+91${phone(70)}`, phone_confirm: true }), ayUser('manager', { email: `${phone(80)}@phone.auctionyodha.local`, phone: `+91${phone(80)}`, phone_confirm: true }), ayUser('other', { email: email('owner') })]);
+const owner = await ssUser('Bridge Owner', { address: email('owner'), verifiedPhone: phone(70) });
 const manager = await ssUser('Phone Manager', { address: email('different'), verifiedPhone: phone(80) });
-const outsider = await ssUser('Outsider', { address: email('outsider') });
+const outsider = await ssUser('Outsider', { address: email('outsider'), verifiedPhone: phone(60) });
+const emailOnly = await ssUser('Email Only', { address: email('emailonly') });
 const tournament = await ssTournament(owner, `Bridge Cup ${tag}`);
 const outsiderTournament = await ssTournament(outsider, `Outsider Cup ${tag}`);
+const emailOnlyTournament = await ssTournament(emailOnly, `Email Cup ${tag}`);
 await checked(ss.admin.from('tournament_members').insert({ tournament_id: tournament, account_id: manager.id, role: 'ADMIN', status: 'ACTIVE' }));
 await checked(ss.admin.from('sport_feature_flags').update({ enabled: true, rollout_percentage: 100 }).eq('feature_key', 'auction_yodha_import'));
 
@@ -99,7 +101,8 @@ const refused = [
   [await call(owner, { action: 'preview', tournamentId: tournament, auctionId: id('secret') }), 'AUCTION_NOT_FOUND'],
   [await call(owner, { action: 'import', tournamentId: tournament, auctionId: id('secret'), squadVersion: 0 }), 'AUCTION_NOT_FOUND'],
   [await call(owner, { action: 'preview', tournamentId: tournament, auctionId: id('live') }), 'AUCTION_NOT_COMPLETED'],
-  [await call(outsider, { action: 'list', tournamentId: outsiderTournament, contact: { email: email('owner') } }), 'ACCOUNT_NOT_FOUND'],
+  [await call(outsider, { action: 'list', tournamentId: outsiderTournament, contact: { phone: `91${phone(70)}` } }), 'ACCOUNT_NOT_FOUND'],
+  [await call(emailOnly, { action: 'list', tournamentId: emailOnlyTournament }), 'CONTACT_REQUIRED'],
   [await call(outsider, { action: 'preview', tournamentId: outsiderTournament, auctionId: id('main') }), 'ACCOUNT_NOT_FOUND'],
   [await call(outsider, { action: 'list', tournamentId: tournament }), 'REFUSED'],
   [await call({ client: createClient(ss.url.origin, ss.key, options) }, { action: 'list', tournamentId: tournament }), 'UNAUTHENTICATED'],
@@ -107,7 +110,7 @@ const refused = [
 for (const [answer, code] of refused) assert.equal(answer.code, code);
 pass("other people's auctions, a live auction, outsiders and signed-out calls are refused");
 assert.deepEqual((await call(manager, { action: 'list', tournamentId: tournament })).auctions.map(row => row.auctionId), [id('main')]);
-pass('a manager with a different email is recognised by verified phone');
+pass('a manager is recognised by verified phone');
 
 const browser = await chromium.launch({ channel: process.env.WRICKET_E2E_CHROME_CHANNEL || 'chrome' });
 const errors = [];

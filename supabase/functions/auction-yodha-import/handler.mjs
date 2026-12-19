@@ -35,8 +35,8 @@ export function playingRole(role, tags = []) {
 
 // What AuctionYodha said when it refused, in SportStage's words.
 const PROVIDER_MESSAGES = {
-  ACCOUNT_NOT_FOUND: 'No AuctionYodha account uses your verified email or phone. Sign in to SportStage with the same one, or add it to your SportStage account.',
-  ACCOUNT_CONFLICT: 'Your email and phone belong to two different AuctionYodha accounts, so we cannot tell which organiser you are.',
+  ACCOUNT_NOT_FOUND: 'No AuctionYodha account uses your verified phone number. Use the same number for both apps.',
+  ACCOUNT_CONFLICT: 'More than one AuctionYodha account uses your phone number, so we cannot tell which organiser you are.',
   AUCTION_NOT_FOUND: 'This auction is not in a tournament you organise on AuctionYodha.',
   AUCTION_NOT_COMPLETED: 'Complete the auction in AuctionYodha before importing it.',
 };
@@ -65,15 +65,15 @@ export function createAuctionYodhaClient({ url, secret, fetch }) {
   };
 }
 
-/** Only contacts this login has proved. Nothing the app sends can change them. */
+/**
+ * Only the phone this login has proved. Nothing the app sends can change it.
+ * AuctionYodha signs in by phone code; its emails are typed in by others, so they prove nothing.
+ */
 export function verifiedContact(user) {
-  const contact = {};
-  if (user.email && user.email_confirmed_at) contact.email = user.email;
-  if (user.phone && user.phone_confirmed_at) contact.phone = user.phone;
-  if (!contact.email && !contact.phone) {
-    throw new ImportError(403, 'CONTACT_REQUIRED', 'Verify your email or phone in SportStage first. We use it to find your AuctionYodha account.');
+  if (!user.phone || !user.phone_confirmed_at) {
+    throw new ImportError(403, 'CONTACT_REQUIRED', 'Verify the phone number you use on AuctionYodha in SportStage first. We use it to find your account.');
   }
-  return contact;
+  return { phone: user.phone };
 }
 
 /** AuctionYodha's squads plus the organiser's team matches, corrected details and exclusions. */

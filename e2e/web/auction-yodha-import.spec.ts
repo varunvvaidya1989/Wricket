@@ -84,8 +84,8 @@ test('matches a team, completes details, leaves a player out and imports', async
 });
 
 test('explains an unmatched account, retries, and shows a refused import', async ({ page }) => {
-  const server = await openImport(page, { listError: { code: 'ACCOUNT_NOT_FOUND', error: 'No AuctionYodha account uses your verified email or phone.' } });
-  await expect(page.getByText('No AuctionYodha account uses your verified email or phone.')).toBeVisible({ timeout: 45_000 });
+  const server = await openImport(page, { listError: { code: 'ACCOUNT_NOT_FOUND', error: 'No AuctionYodha account uses your verified phone number.' } });
+  await expect(page.getByText('No AuctionYodha account uses your verified phone number.')).toBeVisible({ timeout: 45_000 });
   server.listError = undefined;
   await button(page, 'Try again').click();
   await button(page, 'Review squads, Winter Auction, Main auction').click();
@@ -93,6 +93,14 @@ test('explains an unmatched account, retries, and shows a refused import', async
   await button(page, 'Import 2 players').click();
   await expect(page.getByText('The squads changed in AuctionYodha.')).toBeVisible();
   await expect(button(page, 'Check again')).toBeEnabled();
+});
+
+test('sends an organiser without a verified phone to verify it', async ({ page }) => {
+  await openImport(page, { listError: { code: 'CONTACT_REQUIRED', error: 'Verify your phone first.' } });
+  await expect(page.getByText('Verify your phone first.')).toBeVisible({ timeout: 45_000 });
+  await button(page, 'Verify phone number').click();
+  await expect(page).toHaveURL(/\/login-methods$/);
+  await expect(page.getByLabel('Sign-in phone')).toBeVisible();
 });
 
 test('asks AuctionYodha nothing when switched off or without organiser access', async ({ page }) => {
