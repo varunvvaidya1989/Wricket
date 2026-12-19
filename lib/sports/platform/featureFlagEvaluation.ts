@@ -1,4 +1,5 @@
 export type SportPlatformFeatureKey =
+  | 'auction_yodha_import'
   | 'cloud_competitions'
   | 'follows_and_insights'
   | 'offline_scoring'
@@ -14,6 +15,7 @@ export interface SportFeatureFlag {
 }
 
 export const supportedFeatureKeys = new Set<SportPlatformFeatureKey>([
+  'auction_yodha_import',
   'cloud_competitions',
   'follows_and_insights',
   'offline_scoring',

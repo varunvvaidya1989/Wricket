@@ -167,6 +167,7 @@ export function TournamentRegistrationManagement({ tournamentId, accountId, team
   const router = useRouter();
   const { enabled: importEnabled } = useSportFeatureFlag('tournament_excel_import', 'CRICKET', accountId);
   const poolSaved = importEnabled && data.settings?.entry_mode === 'PLAYER_POOL';
+  const { enabled: auctionEnabled } = useSportFeatureFlag('auction_yodha_import', 'CRICKET', accountId);
   const changes = usePlayerChanges(tournamentId, poolSaved, data.applications);
   const refreshPlayers = async () => { await onTeamsChanged(); await data.run(async () => undefined); };
   const [draft, setDraft] = useState<RegistrationSettings | null>(null);
@@ -196,6 +197,11 @@ export function TournamentRegistrationManagement({ tournamentId, accountId, team
           <Text variant="h3">Import players from Excel</Text>
           <Text variant="caption" tone="muted">Add many players at once from your own file or the SportStage template.</Text>
           <Button title="Import players" variant="secondary" disabled={data.busy} onPress={() => router.push({ pathname: '/wricket/tournament/[id]/import', params: { id: tournamentId } })} />
+        </Card> : null}
+        {auctionEnabled && data.settings?.entry_mode === 'PLAYER_POOL' ? <Card style={{ gap: 12 }}>
+          <Text variant="h3">Import from AuctionYodha</Text>
+          <Text variant="caption" tone="muted">Bring in teams and players from a completed auction you organise there.</Text>
+          <Button title="Import auction squads" variant="secondary" disabled={data.busy} onPress={() => router.push({ pathname: '/wricket/tournament/[id]/auction-import', params: { id: tournamentId } })} />
         </Card> : null}
         <TournamentAllocationManagement tournamentId={tournamentId} applications={data.applications} onChanged={refreshPlayers}
           renderActions={poolSaved ? (row, teamName) => <PlayerChangeActions registration={row} teamName={teamName} changes={changes} onChanged={refreshPlayers} /> : undefined} />

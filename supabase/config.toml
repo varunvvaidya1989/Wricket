@@ -452,6 +452,12 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/send-sms-twofactor/index.mjs"
 
+[functions.auction-yodha-import]
+enabled = true
+# The handler checks the caller's JWT itself before using any privileged access.
+verify_jwt = false
+entrypoint = "./functions/auction-yodha-import/index.mjs"
+
 # Live video (feature-flagged). The user functions authenticate the caller's JWT
 # themselves (auth.getUser + can_stream_cricket_match RPC), which also works with
 # asymmetric JWT signing keys; the gateway check is therefore off.
