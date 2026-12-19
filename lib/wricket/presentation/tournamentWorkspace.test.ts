@@ -18,4 +18,9 @@ describe('organiser workspace guidance', () => {
     expect(model.next.detail).toContain('competition rules');
     expect(tournamentWorkspace(8, 8, [fixture('COMPLETED')], ['groups'], true).next.action).toBe('fixtures');
   });
+  it('tracks setup progress from teams, fixtures and results', () => {
+    expect(tournamentWorkspace(1, 8, [], [], false).steps.map(step => step.done)).toEqual([false, false, false]);
+    expect(tournamentWorkspace(4, 8, [fixture('LIVE')], ['groups'], false).steps.map(step => step.done)).toEqual([true, true, false]);
+    expect(tournamentWorkspace(4, 8, [fixture('COMPLETED')], ['groups'], false).steps.map(step => step.done)).toEqual([true, true, true]);
+  });
 });

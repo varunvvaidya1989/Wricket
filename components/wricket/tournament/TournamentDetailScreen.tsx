@@ -1,5 +1,5 @@
 import { FixturePagination, fixturePageSize } from '@/components/wricket/fixtures/FixturePagination';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   FlatList,
@@ -64,6 +64,7 @@ import { tournamentOrganisersApi } from '@/lib/supabase/tournamentOrganisersApi'
 import { useTournamentAccess } from '@/hooks/useTournamentAccess';
 import { TournamentGuestViewing } from '@/components/wricket/tournament/TournamentGuestViewing';
 import { TournamentWorkspace } from '@/components/wricket/tournament/TournamentWorkspace';
+import { TournamentHero, shortVenue, type TournamentHeroStat } from '@/components/wricket/tournament/TournamentHero';
 import { TournamentSponsors } from '@/components/sponsors/TournamentSponsors';
 import { SponsorList } from '@/components/sponsors/SponsorList';
 import { tournamentGuestWorkspaceApi, type GuestTournamentWorkspace } from '@/lib/supabase/tournamentGuestWorkspace';
@@ -232,6 +233,8 @@ export function TournamentDetailContent({ id, linkedTab, guest, onGuestRefresh }
   useEffect(() => {
     setTab(linkedTab && ['fixtures', 'table', 'teams', 'players', 'stats', 'settings', 'about'].includes(linkedTab) ? linkedTab : 'fixtures');
   }, [linkedTab]);
+  const pageScrollRef = useRef<ScrollView>(null);
+  useEffect(() => { pageScrollRef.current?.scrollTo({ y: 0, animated: false }); }, [tab, manageSection]);
   const selectTab = (next: Tab) => { setManageSection(undefined); router.setParams({ tab: next }); };
 
   if (!tournament) {
@@ -240,26 +243,54 @@ export function TournamentDetailContent({ id, linkedTab, guest, onGuestRefresh }
         : <SportStageLoader message="Opening tournament" detail="Loading teams, fixtures, and standings" />}</Screen>;
   }
 
-  const overviewNode = <View style={{ gap: 14 }}>
-    <View><Text variant="overline" tone="muted">{tournament.name}</Text>
-      <Text variant="h1" style={{ marginTop: 8 }}>Cricket brings{'\n'}the community together.</Text>
-      {tournament.description ? <Text style={{ fontSize: 12, lineHeight: 19.8, marginTop: 9 }} tone="muted">{tournament.description}</Text> : null}</View>
-    <Card>
-      <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}><DesignIcon name="calendar" /><Text variant="caption">{formatTournamentDate(tournament.startDate)}{tournament.endDate ? ` – ${formatTournamentDate(tournament.endDate)}` : ''}</Text></View>
-      <View style={{ height: 1, backgroundColor: colors.border, marginVertical: 14 }} />
-      <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}><DesignIcon name="bat" /><Text variant="caption">{FORMAT_LABEL[tournament.format]} · {tournament.oversPerMatch} overs · {tournament.playersPerTeam}-a-side</Text></View>
-    </Card>
-    {tournament.location ? <View><Text variant="overline" tone="muted">The venue</Text><Text variant="h3" style={{ marginVertical: 9 }}>{tournament.location}</Text>
-      {tournament.latitude != null && tournament.longitude != null && googleStaticMapUrl(tournament.latitude, tournament.longitude) ? <Image source={{ uri: googleStaticMapUrl(tournament.latitude!, tournament.longitude!) }} style={{ height: 126, borderRadius: 11 }} /> : null}
+  const mapUrl = tournament.latitude != null && tournament.longitude != null ? googleStaticMapUrl(tournament.latitude, tournament.longitude) : undefined;
+  const directionsUrl = tournament.googleMapsUrl
+    ?? (tournament.latitude != null && tournament.longitude != null
+      ? `https://www.google.com/maps/search/?api=1&query=${tournament.latitude},${tournament.longitude}`
+      : tournament.location ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(tournament.location)}` : undefined);
+  const organiserInitials = organizerContact.name.split(/\s+/).map(part => part[0]).slice(0, 2).join('').toUpperCase();
+  const overviewNode = <View style={{ gap: 16 }}>
+    <TournamentHero tournament={tournament} stats={[]}
+      dateLabel={`${formatTournamentDate(tournament.startDate)}${tournament.endDate ? ` – ${formatTournamentDate(tournament.endDate)}` : ''}`} />
+    <View>
+      <Text variant="overline" tone="muted">About {tournament.name}</Text>
+      <Text variant="h2" style={{ marginTop: 8 }}>Cricket brings the community together.</Text>
+      {tournament.description ? <Text tone="muted" style={{ marginTop: 8 }}>{tournament.description}</Text> : null}
+    </View>
+    <View style={styles.factGrid}>
+      <FactTile icon="calendar" label="Starts" value={formatTournamentDate(tournament.startDate)} />
+      <FactTile icon="ball" label="Format" value={FORMAT_LABEL[tournament.format]} />
+      <FactTile icon="clock" label="Overs" value={`${tournament.oversPerMatch} per side`} />
+      <FactTile icon="users" label="Squads" value={`${tournament.playersPerTeam}-a-side · ${tournament.plannedTeamCount} teams`} />
+    </View>
+    {tournament.rewards ? <View style={styles.prizeCard}>
+      <View style={styles.organiserIcon}><DesignIcon name="trophy" size={18} color={colors.gold} /></View>
+      <View style={{ flex: 1 }}><Text variant="overline" style={{ color: colors.gold }}>Prizes</Text><Text variant="bodyStrong" style={{ marginTop: 4 }}>{tournament.rewards}</Text></View>
     </View> : null}
-    <Card style={{ backgroundColor: 'transparent' }}><Text variant="overline" tone="muted">Organised by</Text>
-      <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center', marginTop: 12 }}><View style={{ width: 33, height: 33, borderRadius: 17, backgroundColor: '#34472f', alignItems: 'center', justifyContent: 'center' }}><Text variant="mono" style={{ fontSize: 10 }}>{organizerContact.name.split(' ').map(part => part[0]).slice(0, 2).join('')}</Text></View><Text variant="h3" style={{ flex: 1 }}>{organizerContact.name}</Text></View>
-      {tournament.socialMediaUrl ? <Button title="Visit tournament social page ↗" variant="ghost" size="sm" onPress={() => void Linking.openURL(tournament.socialMediaUrl!)} /> : null}
-    </Card>
+    {tournament.location ? <View style={styles.venueCard}>
+      {mapUrl ? <Image source={{ uri: mapUrl }} style={{ height: 140 }} accessibilityLabel="Venue map" /> : null}
+      <View style={{ padding: 14, gap: 10 }}>
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <DesignIcon name="pin" size={18} color={colors.accent} />
+          <View style={{ flex: 1 }}>
+            <Text variant="overline" tone="muted">The venue</Text>
+            <Text variant="bodyStrong" style={{ marginTop: 4 }}>{shortVenue(tournament.location)}</Text>
+            <Text variant="caption" tone="muted" style={{ marginTop: 2 }}>{tournament.location}</Text>
+          </View>
+        </View>
+        {directionsUrl ? <Button title="Get directions" variant="secondary" size="sm" onPress={() => void Linking.openURL(directionsUrl)} /> : null}
+      </View>
+    </View> : null}
+    <View style={styles.organiserCard}>
+      <View style={styles.organiserAvatar}><Text variant="mono" style={{ color: '#daf8c2' }}>{organiserInitials}</Text></View>
+      <View style={{ flex: 1 }}><Text variant="overline" tone="muted">Organised by</Text><Text variant="h3" style={{ marginTop: 2 }}>{organizerContact.name}</Text></View>
+    </View>
+    {tournament.socialMediaUrl ? <Button title="Visit tournament social page ↗" variant="ghost" size="sm" onPress={() => void Linking.openURL(tournament.socialMediaUrl!)} /> : null}
     {!guest ? <LinkRow title="Match moments" detail="Photos and stories from the boundary" icon="image" onPress={() => router.push({ pathname: '/wricket/tournament/[id]/moments', params: { id: tournament.id } })} /> : null}
     {guest ? <SponsorList sponsors={guest.sponsors} placement="tournament" /> : tournament.cloudId ? <TournamentSponsors parent={{ kind: 'cricket', id: tournament.cloudId }} /> : null}
   </View>;
 
+  const showTabs = tab !== 'about' && tab !== 'settings';
   const tabBarNode = <SectionRow label="Tournament sections" selected={tab} onSelect={selectTab}
     items={[{ id: 'fixtures', label: 'Matches' }, { id: 'table', label: 'Standings' }, { id: 'teams', label: 'Teams' }, { id: 'players', label: 'Players' }, { id: 'stats', label: 'Stats' }]} />;
 
@@ -334,23 +365,39 @@ export function TournamentDetailContent({ id, linkedTab, guest, onGuestRefresh }
         backTo={backTo} onBack={tab === 'settings' && manageSection ? () => setManageSection(undefined) : tab === 'about' || tab === 'settings' ? () => selectTab('fixtures') : undefined}>
         {tab !== 'about' && tab !== 'settings' ? <Pressable accessibilityRole="button" accessibilityLabel="Share tournament" onPress={() => setShowShareBanner(true)} style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}><DesignIcon name="share" /></Pressable> : null}
       </WricketHeader>
-      {tab === 'fixtures' ? <View style={{ paddingHorizontal: 18, paddingTop: 8, paddingBottom: 18 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}><View style={{ width: 46, height: 46, borderRadius: 14, borderWidth: 1, borderColor: '#465e38', backgroundColor: '#243c22', alignItems: 'center', justifyContent: 'center' }}><DesignIcon name="trophy" size={24} color={colors.accent} /></View><StatusBadge kind="tournament" status={tournament.status} /></View>
-        <Text variant="h2" style={{ marginTop: 10 }}>{tournament.name}</Text>
-        <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center', justifyContent: 'space-between' }}><Text style={{ fontSize: 10, flex: 1 }} tone="muted">{formatTournamentDate(tournament.startDate)} · {FORMAT_LABEL[tournament.format]}</Text><Button title="About" size="sm" variant="ghost" onPress={() => selectTab('about')} /></View>
-      </View> : null}
-      {tab !== 'about' && tab !== 'settings' ? tabBarNode : null}
       {loadError ? <StateNotice error title="Could not refresh tournament" detail={loadError} action={{ label: 'Try again', onPress: () => void refresh() }} /> : null}
       {progressionError ? <StateNotice title="Bracket needs review" detail={progressionError} action={{ label: 'Review bracket', onPress: () => router.push({ pathname: '/wricket/tournament/[id]/fixtures', params: { id: tournament.id, focus: 'knockout' } }) }} /> : null}
       <ChampionCelebration team={championTeam} visible={showChampionCelebration} onClose={() => setShowChampionCelebration(false)} />
-      <ScrollView testID="tournament-detail-scroll" style={styles.pageScroll} contentContainerStyle={[styles.overviewContent, { paddingHorizontal: 18, paddingTop: 19, gap: 14 }]} showsVerticalScrollIndicator={false}>
-        {tab === 'fixtures' && canManage ? <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}><Text variant="overline" tone="muted">{new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</Text><Button title="Manage" size="sm" variant="ghost" onPress={() => selectTab('settings')} /></View> : null}
-        {tab === 'fixtures' && canManage && !isGuest ? <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-          <Button title="Start a match" style={{ flex: 1 }} disabled={teams.length < 2}
-            accessibilityLabel={teams.length < 2 ? 'Start a match. Add at least two teams first.' : 'Start a match'}
-            onPress={() => router.push({ pathname: '/wricket/match/new', params: { tournamentId: tournament.id } })} />
-          <Button title="Schedule" variant="secondary" style={{ flex: 1 }} disabled={teams.length < 2}
-            onPress={() => router.push({ pathname: '/wricket/tournament/[id]/fixtures', params: { id: tournament.id } })} />
+      <ScrollView ref={pageScrollRef} testID="tournament-detail-scroll" style={styles.pageScroll} contentContainerStyle={[styles.overviewContent, { paddingHorizontal: 18, paddingTop: tab === 'fixtures' ? 4 : 0, gap: 14 }]} showsVerticalScrollIndicator={false}
+        stickyHeaderIndices={showTabs ? [tab === 'fixtures' ? 1 : 0] : undefined}>
+        {tab === 'fixtures' ? <TournamentHero tournament={tournament} onAbout={() => selectTab('about')}
+          dateLabel={`${formatTournamentDate(tournament.startDate)}${tournament.endDate ? ` – ${formatTournamentDate(tournament.endDate)}` : ''}`}
+          stats={heroStats(tournament, teams, matches, generatedSetup)} /> : null}
+        {showTabs ? <View style={styles.stickyTabs}>{tabBarNode}</View> : <View style={{ height: 5 }} />}
+        {tab === 'fixtures' && canManage && !isGuest ? <View style={styles.organiserPanel}>
+          <View style={styles.organiserTop}>
+            <View style={styles.organiserIcon}><DesignIcon name="trophy" size={17} color={colors.gold} /></View>
+            <View style={{ flex: 1 }}>
+              <Text variant="overline" style={{ color: colors.gold }}>You&apos;re organising</Text>
+              <Text variant="caption" tone="muted">{teams.length < 2
+                ? `${teams.length} of ${tournament.plannedTeamCount} teams added · add two to start playing`
+                : 'Start a match now or plan the full schedule.'}</Text>
+            </View>
+            <Pressable accessibilityRole="button" accessibilityLabel="Manage" onPress={() => selectTab('settings')}
+              style={({ pressed }) => [styles.managePill, pressed && { opacity: 0.75 }]}>
+              <DesignIcon name="settings" size={14} color={colors.text} />
+              <Text variant="caption">Manage</Text>
+            </Pressable>
+          </View>
+          {teams.length < 2 ? <>
+            <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${Math.min(100, (teams.length / Math.max(2, tournament.plannedTeamCount)) * 100)}%` }]} /></View>
+            <Button title="Add teams" onPress={() => setShowAddTeam(true)} fullWidth />
+          </> : <View style={{ flexDirection: 'row', gap: spacing.sm }}>
+            <Button title="Start a match" style={{ flex: 1 }}
+              onPress={() => router.push({ pathname: '/wricket/match/new', params: { tournamentId: tournament.id } })} />
+            <Button title="Schedule" variant="secondary" style={{ flex: 1 }}
+              onPress={() => router.push({ pathname: '/wricket/tournament/[id]/fixtures', params: { id: tournament.id } })} />
+          </View>}
         </View> : null}
         {tab === 'settings' && loadingAccess ? <SportStageLoader variant="section" message="Checking organiser access" /> : tab === 'settings' && accessError ? <StateNotice error title="Access check failed" detail={accessError} action={{ label: 'Try again', onPress: retryAccess }} /> : tab === 'about' ? overviewNode : tab === 'settings' && !canManage
           ? <StateNotice title="Organiser access required" detail="Ask the tournament owner to grant organiser access." action={{ label: 'View matches', onPress: () => selectTab('fixtures') }} />
@@ -492,11 +539,16 @@ function FixturesView({
   const shownMatches = sortedMatches.slice(Math.max(0, start - generatedMatches.length), Math.max(0, end - generatedMatches.length));
   if (matches.length === 0 && generatedSetup.matches.length === 0) {
     return (
-      <View style={{ alignItems: 'center', paddingTop: spacing.xxl }}>
-        <Text variant="body" tone="muted" style={{ marginBottom: spacing.lg, textAlign: 'center' }}>
-          No matches yet. {canManage ? teams.length < 2 ? 'Add teams first, then schedule a match.' : 'Schedule a match between two teams.' : ''}
+      <View style={[styles.emptyState, { marginTop: spacing.sm }]}>
+        <View style={styles.emptyIcon}><DesignIcon name="calendar" size={24} color={colors.accent} /></View>
+        <Text variant="h3" style={{ textAlign: 'center' }}>No matches yet</Text>
+        <Text variant="caption" tone="muted" style={{ textAlign: 'center' }}>
+          {canManage
+            ? teams.length < 2
+              ? 'Add at least two teams, then start a match or build the full schedule. Every tournament match counts in the standings.'
+              : 'Start a match to play now, or Schedule to plan groups and fixtures. Every tournament match counts in the standings.'
+            : 'Fixtures appear here as soon as the organiser schedules them.'}
         </Text>
-        {canManage ? <Text variant="caption" tone="dim" style={{ textAlign: 'center' }}>Use Start a match to play now, or Schedule to plan groups and fixtures. Every tournament match counts in the standings.</Text> : null}
       </View>
     );
   }
@@ -1385,6 +1437,29 @@ function ScorerRow({ name, avatarUrl, detail, actionLabel, disabled, onAction }:
   </View>;
 }
 
+function FactTile({ icon, label, value }: { icon: 'calendar' | 'ball' | 'clock' | 'users'; label: string; value: string }) {
+  return <View style={styles.factTile}>
+    <DesignIcon name={icon} size={16} color={colors.accent} />
+    <Text variant="overline" tone="dim" style={{ marginTop: 10 }}>{label}</Text>
+    <Text variant="bodyStrong" style={{ marginTop: 3 }}>{value}</Text>
+  </View>;
+}
+
+function heroStats(tournament: Tournament, teams: Team[], matches: Match[], setup: GeneratedFixtureSetup): TournamentHeroStat[] {
+  const canonical = new Set(setup.matches.flatMap(match => match.canonicalMatchId ? [match.canonicalMatchId] : []));
+  const statuses = [
+    ...setup.matches.map(match => match.status as string),
+    ...matches.filter(match => !canonical.has(match.id)).map(match => match.status as string),
+  ];
+  const played = statuses.filter(status => status === 'COMPLETED' || status === 'WALKOVER').length;
+  const live = statuses.filter(status => status === 'LIVE' || status === 'IN_PROGRESS').length;
+  return [
+    { label: 'Teams', value: `${teams.length}/${tournament.plannedTeamCount}` },
+    { label: 'Played', value: `${played}/${statuses.length}` },
+    live > 0 ? { label: 'Live now', value: String(live) } : { label: 'A-side', value: String(tournament.playersPerTeam) },
+  ];
+}
+
 function formatTournamentDate(value: number): string {
   const date = new Date(value);
   const month = date.toLocaleString('en', { month: 'short' });
@@ -1543,6 +1618,21 @@ function isBowlerWicket(ball: Ball): boolean {
 }
 
 const styles = StyleSheet.create({
+  stickyTabs: { marginHorizontal: -18, backgroundColor: colors.bg },
+  organiserPanel: { gap: 12, padding: 14, borderRadius: 18, borderWidth: 1, borderColor: '#50482b', backgroundColor: '#1f1e15' },
+  organiserTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  organiserIcon: { width: 36, height: 36, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: '#332f1b', borderWidth: 1, borderColor: '#50482b' },
+  managePill: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36, paddingHorizontal: 12, borderRadius: 999, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.surface },
+  progressTrack: { height: 6, borderRadius: 3, backgroundColor: colors.bg, overflow: 'hidden' },
+  progressFill: { height: '100%', borderRadius: 3, backgroundColor: colors.gold },
+  factGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  factTile: { flexGrow: 1, flexBasis: '45%', padding: 14, borderRadius: 16, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  prizeCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 18, borderWidth: 1, borderColor: '#50482b', backgroundColor: '#1f1e15' },
+  venueCard: { borderRadius: 18, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, overflow: 'hidden' },
+  organiserCard: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 14, borderRadius: 18, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  organiserAvatar: { width: 42, height: 42, borderRadius: 21, alignItems: 'center', justifyContent: 'center', backgroundColor: '#34472f', borderWidth: 1, borderColor: '#65755d' },
+  emptyState: { alignItems: 'center', gap: 8, paddingVertical: 28, paddingHorizontal: 20, borderRadius: 18, borderWidth: 1, borderStyle: 'dashed', borderColor: colors.borderStrong },
+  emptyIcon: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.accentMuted, marginBottom: 4 },
   compactHeader: { height: 48, paddingHorizontal: spacing.md, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, backgroundColor: colors.bg, borderBottomWidth: 1, borderBottomColor: colors.border, zIndex: 20 },
   compactBack: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center' },
   compactContext: { flex: 1, minWidth: 0, height: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
