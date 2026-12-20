@@ -17,6 +17,7 @@ import { SportOption, sportstageAccountApi } from '@/lib/supabase/sportstageAcco
 import { CricketRole, playerProfileApi } from '@/lib/supabase/playerProfileApi';
 import { LegacyPlayerCandidate, legacyPlayerLinkApi } from '@/lib/supabase/legacyPlayerLinkApi';
 
+import { quickMatchApi } from '@/lib/supabase/quickMatchApi';
 import { normalizeE164Phone } from '@/lib/auth/phone';
 import { safeAuthReturnTo } from '@/lib/auth/returnTo';
 import { accountEmailUpdate } from '@/lib/auth/accountEmail';
@@ -57,6 +58,7 @@ export default function AccountScreen() {
   const [saving, setSaving] = useState(false);
   const [avatarUrl, setAvatarUrl] = useState(auth.profile?.avatarUrl ?? undefined);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [aliases, setAliases] = useState<string[]>([]);
   const [linkCandidates, setLinkCandidates] = useState<LegacyPlayerCandidate[]>([]);
   const [claimPending, setClaimPending] = useState(false);
   const [skipLegacyLink, setSkipLegacyLink] = useState(false);
@@ -80,6 +82,16 @@ export default function AccountScreen() {
     setEmail(auth.session?.user.email ?? '');
     setMobileNumber(getInitialPhone(auth.session));
   }, [auth.profile, auth.session]);
+
+  const accountId = auth.session?.user.id;
+  useEffect(() => {
+    let active = true;
+    setAliases([]);
+    // Optional extra: the identity form works without it.
+    if (accountId && section === 'identity') void quickMatchApi.listMyAliases(accountId)
+      .then(names => { if (active) setAliases(names); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [accountId, section]);
 
   useEffect(() => {
     let active = true;
@@ -302,6 +314,7 @@ export default function AccountScreen() {
         />
       </View>
       <StageField label="Display name · public" accessibilityLabel="Display name" value={displayName} onChangeText={setDisplayName} placeholder="Display name" />
+      {aliases.length ? <StageText variant="small" muted>Organisers also added you as {aliases.join(', ')}. Only you can see this.</StageText> : null}
       <StageField label={auth.session?.user.email ? 'Email address · private' : 'Email address · optional, private'} accessibilityLabel="Email address" value={email} onChangeText={setEmail} placeholder="Email" keyboardType="email-address" autoCapitalize="none" autoCorrect={false} />
       {auth.session?.user.phone ? <StageNotice>Your sign-in phone is +{auth.session.user.phone.replace(/^\+/, '')}. Editing contact information below does not change it.</StageNotice> : null}
       <StageText variant="small" muted style={styles.mobileLabel}>Mobile number</StageText>

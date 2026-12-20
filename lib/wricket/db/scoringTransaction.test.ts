@@ -182,6 +182,19 @@ describe('durable scoring commands against SQLite', () => {
     expect(completed.result).toEqual(result); expect((await getMatch(matchId))?.result).toEqual(result);
     expect(query<{ kind: string }>('SELECT kind FROM scoring_event_outbox ORDER BY rowid').at(-1)?.kind).toBe('MATCH_COMPLETED');
   });
+  it('uses the chasing Quick Match lineup to decide the wicket margin', async () => {
+    const rules = { ...DEFAULT_RULES.T20, playersPerSide: 5, quickMatch: { teamAPlayers: 5, teamBPlayers: 2 } };
+    sqlite.run('UPDATE matches SET rules_json=? WHERE id=?', [JSON.stringify(rules), matchId]);
+    await updateInningsTotals(inningsId, { runs: 10, wickets: 0, balls: 6 });
+    const next = await closeAndAdvance(matchId, inningsId);
+    await startNextInnings(matchId, next.next!);
+    const secondId = query<{ id: string }>('SELECT id FROM innings WHERE sequence=2')[0].id;
+    await updateInningsTotals(secondId, { runs: 11, wickets: 0, balls: 2 });
+    expect((await closeAndAdvance(matchId, secondId)).result).toEqual({
+      kind: 'WIN_BY_WICKETS', winnerTeamId: teamB, margin: 1, marginUnit: 'WICKETS',
+    });
+  });
+
   it.each([false,true])('preserves a follow-on decision across restart and applies enforce=%s without duplicating innings', async enforce => {
     sqlite.run('UPDATE matches SET format=?,rules_json=? WHERE id=?', ['TURF_TEST',JSON.stringify({ ...DEFAULT_RULES.TURF_TEST, oversPerInnings: 1,playersPerSide: 3,followOnEnabled: true }),matchId]);
     await updateInningsTotals(inningsId,{ runs: 35,wickets: 0,balls: 6 });

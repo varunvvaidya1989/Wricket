@@ -108,6 +108,7 @@ export interface FormatRules {
   oversPerInnings: number;
   inningsPerTeam: 1 | 2;
   playersPerSide: number;
+  quickMatch?: { teamAPlayers: number; teamBPlayers: number };
   maxOversPerBowler: number;
   followOnEnabled: boolean;
   followOnThreshold: number;

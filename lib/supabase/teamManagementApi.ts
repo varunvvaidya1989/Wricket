@@ -381,6 +381,21 @@ export const teamManagementApi = {
     }));
   },
 
+  async listCaptainIds(teamIds: string[]): Promise<Map<string, string>> {
+    const { data, error } = await getSupabaseClient().from('team_players')
+      .select('team_id, player_id')
+      .in('team_id', teamIds)
+      .eq('is_captain', true)
+      .order('created_at');
+    if (error) throw error;
+
+    const captainByTeam = new Map<string, string>();
+    for (const row of data) {
+      if (!captainByTeam.has(row.team_id)) captainByTeam.set(row.team_id, row.player_id);
+    }
+    return captainByTeam;
+  },
+
   async searchRegisteredPlayers(teamId: string, query: string): Promise<RegisteredPlayerSearchResult[]> {
     if (query.trim().length < 2) return [];
     const { data, error } = await getSupabaseClient().rpc('search_registered_players', {

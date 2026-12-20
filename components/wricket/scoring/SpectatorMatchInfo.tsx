@@ -22,6 +22,9 @@ export function SpectatorMatchInfo({ visible, onClose, match, context, failed, o
   const winner = [match.teamA, match.teamB].find(team => team.id === match.tossWinnerTeamId);
   const team = [match.teamA, match.teamB].find(item => item.id === selected);
   const cards = buildCompleteScorecard(match);
+  const quickLineups = match.rules.quickMatch as { teamAPlayers: number; teamBPlayers: number } | undefined;
+  const playingSide = quickLineups ? `${quickLineups.teamAPlayers} vs ${quickLineups.teamBPlayers}`
+    : match.rules.playersPerSide ? `${match.rules.playersPerSide} players each` : 'Not available';
   const format = { TURF: 'Turf', BOX: 'Box', TURF_TEST: 'Test' }[match.format] ?? match.format;
   return <Modal visible={visible} animationType="slide" onRequestClose={onClose} presentationStyle="fullScreen"><Screen padded={false} style={{ backgroundColor: colors.bg }}>
     <WricketHeader title={team ? 'Playing side' : 'Match info'} backTo="/wricket/live" onBack={() => team ? setSelected(undefined) : onClose()} />
@@ -40,7 +43,7 @@ export function SpectatorMatchInfo({ visible, onClose, match, context, failed, o
       </> : <>
         <Card><Text variant="overline" tone="muted">TOSS</Text><Text variant="h3" style={{ marginTop: 9 }}>{winner && match.tossChoice ? `${winner.name} chose to ${match.tossChoice === 'BAT' ? 'bat' : 'bowl'}.` : 'Toss not recorded yet.'}</Text><View style={{ marginVertical: 16, height: 1, backgroundColor: colors.border }} />
           <View style={{ flexDirection: 'row', gap: 16, justifyContent: 'space-between' }}><Text variant="caption" tone="muted">Format</Text><Text variant="caption" style={{ flex: 1, textAlign: 'right' }}>{format}{match.rules.oversPerInnings ? ` · ${match.rules.oversPerInnings} overs` : ''}</Text></View>
-          <View style={{ flexDirection: 'row', gap: 16, justifyContent: 'space-between', marginTop: 13 }}><Text variant="caption" tone="muted">Playing side</Text><Text variant="caption">{match.rules.playersPerSide ? `${match.rules.playersPerSide} players each` : 'Not available'}</Text></View>
+          <View style={{ flexDirection: 'row', gap: 16, justifyContent: 'space-between', marginTop: 13 }}><Text variant="caption" tone="muted">Playing side</Text><Text variant="caption">{playingSide}</Text></View>
         </Card>
         {match.tournamentId ? <LinkRow title={match.tournamentName} detail="View tournament" icon="trophy" onPress={onTournament} /> : <Text variant="h3">{match.tournamentName}</Text>}
         <View><Text variant="overline" tone="muted">VENUE</Text><Text variant="h3" style={{ marginTop: 9, marginBottom: 12 }}>{match.venue || 'Venue not recorded.'}</Text>

@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { MatchFormat } from '@/lib/wricket/domain/types';
+import type { QuickMatchDraft } from './quickMatch';
 import type { TossState } from '@/lib/wricket/presentation/tossState';
 
 const PREFIX = 'wricket:match-setup:v1';
@@ -9,7 +10,7 @@ export interface MatchSetupDraft {
   requestId: string;
   cloudMatchId?: string;
   creationFingerprint?: string;
-  step: 'teams' | 'players' | 'toss' | 'review';
+  step: 'quick' | 'teams' | 'players' | 'toss' | 'review';
   format: MatchFormat;
   teamAId: string | null;
   teamBId: string | null;
@@ -22,6 +23,8 @@ export interface MatchSetupDraft {
   venue: string;
   scheduledAt: string;
   toss: TossState;
+  quick?: QuickMatchDraft;
+  quickMatchMode?: boolean;
 }
 
 export function matchSetupDraftKey(userId: string, context: string): string {

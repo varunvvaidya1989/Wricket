@@ -30,7 +30,7 @@ try {
   }
   adb('shell','settings','put','system','font_scale','1.3');
   if (freshSignIn) {
-    openAuth('/wricket'); await tap('Sign in with password');
+    openAuth('/wricket'); await waitFor('Sign in');
     const email = nodes().find(node => node.class === 'android.widget.EditText' && node.password !== 'true');
     assert.ok(email); tapNode(email); type(owner.email);
     const password = nodes().find(node => node.class === 'android.widget.EditText' && node.password === 'true');
@@ -42,8 +42,9 @@ try {
   for (let attempt = 0; attempt < 30; attempt++) {
     const window = nodes();
     if (window.some(node => node['content-desc'] === 'Choose players')) break;
-    const back = window.find(node => node['content-desc'] === 'Back');
-    if (back) tapNode(back);
+    const control = window.find(node => node['content-desc'] === 'Skip')
+      ?? window.find(node => node['content-desc'] === 'Back');
+    if (control) tapNode(control);
     await new Promise(resolve => setTimeout(resolve,500));
   }
   await waitFor('Choose players');

@@ -452,6 +452,13 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/send-sms-twofactor/index.mjs"
 
+[functions.quick-match-accounts]
+enabled = true
+# Called by pg_cron (app_private.request_quick_match_accounts): authenticated only
+# by the dedicated QUICK_MATCH_ACCOUNTS_SECRET bearer token, never a user JWT.
+verify_jwt = false
+entrypoint = "./functions/quick-match-accounts/index.mjs"
+
 [functions.auction-yodha-import]
 enabled = true
 # The handler checks the caller's JWT itself before using any privileged access.

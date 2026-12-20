@@ -12,11 +12,12 @@ page.setDefaultTimeout(60000); page.setDefaultNavigationTimeout(180000); page.on
 const button = name => page.getByRole('button',{ name,exact: true });
 try {
   await expect.poll(async () => { try { return (await fetch('http://127.0.0.1:4173/status')).ok; } catch { return false; } }, { timeout: 180000, intervals: [1000,3000] }).toBe(true);
-  await page.goto('http://127.0.0.1:4173/auth'); await button('Sign in with password').click();
-  await page.getByPlaceholder('Email',{ exact: true }).fill(owner.email); await page.getByPlaceholder('Password',{ exact: true }).fill(fixture.password);
+  await page.goto('http://127.0.0.1:4173/auth');
+  await page.getByRole('textbox',{ name: 'Email address',exact: true }).fill(owner.email); await page.getByPlaceholder('Password',{ exact: true }).fill(fixture.password);
   await button('Sign in').click(); await page.waitForURL('**/live');
   for (const [format,label] of [['BOX','Box Cricket'],['TURF','Turf cricket'],['TURF_TEST','Test'],['T20','T20'],['T10','T10'],['ODI','ODI']]) {
     await page.goto('http://127.0.0.1:4173/wricket/match/new');
+    await button('Skip').click();
     await button('TEAM A: ' + fixture.teams[0].name).click(); await button('TEAM B: ' + fixture.teams[1].name).click();
     await page.getByRole('radio',{ name: label,exact: true }).click();
     await expect(page.getByRole('radio',{ name: label,exact: true })).toBeChecked();
@@ -45,6 +46,7 @@ try {
   console.info('PASS all six formats through real XIs, toss and canonical match start; denied/network start retains review and recovers');
   emptyTeam = await checked(stack.admin.from('teams').insert({ name: 'Empty Setup ' + randomUUID().slice(0,8),short_name: 'ES',entity_owner_id: owner.id,color_hex: '#a6f477' }).select('id,name').single());
   await page.goto('http://127.0.0.1:4173/wricket/match/new');
+  await button('Skip').click();
   await button('TEAM A: ' + fixture.teams[0].name).click(); await button('TEAM B: ' + emptyTeam.name).click();
   await page.getByRole('textbox',{ name: 'Players per side',exact: true }).fill('3');
   await button('Choose players').click(); await button('Continue to toss').click();

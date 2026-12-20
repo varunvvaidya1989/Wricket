@@ -51,7 +51,7 @@ export function PhoneOtpSignIn({ task, onBack }: { task: string; onBack: () => v
     finally { pending.current = false; setBusy(false); }
   };
 
-  return <AuthLayout title={sentPhone ? 'Enter your voice call OTP.' : 'Sign in with a voice call.'} description={sentPhone ? `We requested an automated call to ${sentPhone}. Answer the call and enter the six-digit code you hear to continue to ${task.toLowerCase()}.` : 'Use the phone verified on your SportStage account. Your six-digit OTP will arrive by automated voice call.'} onBack={onBack}>
+  return <AuthLayout title={sentPhone ? 'Enter your voice call OTP.' : 'Sign in with a voice call.'} description={sentPhone ? `We requested an automated call to ${sentPhone}. Answer the call and enter the six-digit code you hear to continue to ${task.toLowerCase()}.` : 'Use the phone verified on your SportStage account, or the number a match organiser added you with. Your six-digit OTP will arrive by automated voice call.'} onBack={onBack}>
     {!sentPhone ? <AuthMethods phone onEmail={onBack} onPhone={() => undefined} disabled={busy} /> : null}
     {sentPhone ? <>
       <StageField style={{ ...authInputStyle, fontSize: 24, letterSpacing: 8, textAlign: 'center' }} label="Voice call OTP" value={code} onChangeText={value => { setCode(value.replace(/\D/g, '').slice(0, 6)); setCodeError(undefined); setError(undefined); }} keyboardType="number-pad" autoComplete={Platform.OS === 'web' ? 'one-time-code' : 'off'} textContentType="oneTimeCode" maxLength={6} editable={!busy} error={codeError} onSubmitEditing={() => void verify()} returnKeyType="go" />

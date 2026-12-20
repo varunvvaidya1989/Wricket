@@ -154,7 +154,7 @@ function computeSingleInningsResult(match: Match, innings: Innings[]): MatchResu
     return {
       kind: 'WIN_BY_WICKETS',
       winnerTeamId: second.battingTeamId,
-      margin: match.rules.playersPerSide - 1 - second.totalWickets,
+      margin: wicketsRemaining(match, second),
       marginUnit: 'WICKETS',
     };
   }
@@ -204,7 +204,7 @@ function computeTwoInningsResult(match: Match, innings: Innings[]): MatchResult 
     return {
       kind: 'WIN_BY_WICKETS',
       winnerTeamId: winner,
-      margin: match.rules.playersPerSide - 1 - lastInn.totalWickets,
+      margin: wicketsRemaining(match, lastInn),
       marginUnit: 'WICKETS',
     };
   }
@@ -214,6 +214,13 @@ function computeTwoInningsResult(match: Match, innings: Innings[]): MatchResult 
     margin,
     marginUnit: 'RUNS',
   };
+}
+
+function wicketsRemaining(match: Match, innings: Innings): number {
+  const quickMatch = match.rules.quickMatch;
+  if (!quickMatch) return match.rules.playersPerSide - 1 - innings.totalWickets;
+  const players = innings.battingTeamId === match.teamAId ? quickMatch.teamAPlayers : quickMatch.teamBPlayers;
+  return players - 1 - innings.totalWickets;
 }
 
 export async function closeAndAdvance(

@@ -23,13 +23,32 @@ const errors = [];
 page.on('pageerror', error => errors.push(error.stack ?? error.message));
 let createdId;
 try {
+  const teamListRoute = '**/rest/v1/rpc/list_standalone_match_teams';
+  let releaseTeamList;
+  const teamListPaused = new Promise(resolve => { releaseTeamList = resolve; });
+  await page.route(teamListRoute, async route => {
+    await teamListPaused;
+    await route.continue();
+  });
   await page.goto('http://127.0.0.1:4173/auth?returnTo=%2Fwricket%2Fmatch%2Fnew', { waitUntil: 'domcontentloaded' });
-  await page.getByRole('button', { name: 'Sign in with password', exact: true }).click();
-  await page.getByPlaceholder('Email', { exact: true }).fill(owner.email);
+  await page.getByRole('textbox', { name: 'Email address', exact: true }).fill(owner.email);
   await page.getByPlaceholder('Password', { exact: true }).fill(fixture.password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-  await page.waitForURL('**/live');
-  await page.goto('http://127.0.0.1:4173/wricket/match/new', { waitUntil: 'domcontentloaded' });
+  await page.waitForURL('**/wricket/match/new');
+  try {
+    for (const [sideIndex, side] of ['A', 'B'].entries()) {
+      await page.getByRole('textbox', { name: `TEAM ${side} name`, exact: true }).fill(`Quick ${side}`);
+      for (const player of [1, 2]) {
+        await page.getByRole('textbox', { name: `TEAM ${side} player ${player} name`, exact: true }).fill(`${side} Player ${player}`);
+        await page.getByRole('textbox', { name: `TEAM ${side} player ${player} mobile number`, exact: true })
+          .fill(`+91-987654320${sideIndex * 2 + player}`);
+      }
+    }
+    await expect(page.getByRole('button', { name: 'Use these teams', exact: true })).toBeEnabled();
+  } finally {
+    releaseTeamList();
+  }
+  await page.getByRole('button', { name: 'Skip', exact: true }).click();
   await expect(page.getByText(/Less setup[.]\s*More cricket[.]/)).toBeVisible();
   await page.getByRole('button', { name: `TEAM A: ${fixture.teams[0].name}`, exact: true }).click();
   await page.getByRole('button', { name: `TEAM B: ${fixture.teams[1].name}`, exact: true }).click();

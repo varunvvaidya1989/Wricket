@@ -39,9 +39,13 @@ import { googleStaticMapUrl } from '@/lib/maps/googlePlaces';
 import { CricketToss } from '@/components/wricket/setup/CricketToss';
 import { MatchDateTimePicker } from '@/components/wricket/setup/MatchDateTimePicker';
 import { initialToss, tossReducer } from '@/lib/wricket/presentation/tossState';
-import { refreshTeamRoster } from '@/lib/wricket/sync/refreshTeamRoster';
 import { syncTournamentData } from '@/lib/wricket/sync/tournamentSync';
 import { newUuid } from '@/lib/wricket/db/ids';
+import { keepCloudTeamPlayers } from '@/lib/wricket/db/syncRepo';
+import { refreshTeamRoster } from '@/lib/wricket/sync/refreshTeamRoster';
+import { QuickMatchStep } from '@/components/wricket/setup/QuickMatchStep';
+import { quickMatchApi } from '@/lib/supabase/quickMatchApi';
+import { emptyQuickMatch, prepareQuickMatch, QUICK_MATCH_MIN_PLAYERS } from '@/lib/wricket/setup/quickMatch';
 import {
   clearMatchSetupDraft,
   loadMatchSetupDraft,
@@ -49,7 +53,7 @@ import {
   saveMatchSetupDraft,
 } from '@/lib/wricket/setup/matchSetupDraft';
 
-type Step = 'teams' | 'players' | 'toss' | 'review';
+type Step = 'quick' | 'teams' | 'players' | 'toss' | 'review';
 type TournamentMatchType = 'AUTO' | 'GROUP' | 'KNOCKOUT';
 
 const FORMATS: MatchFormat[] = ['BOX', 'TURF', 'TURF_TEST', 'T20', 'T10', 'ODI'];
@@ -76,7 +80,12 @@ export default function NewMatchScreen() {
       scheduledAt?: string;
     }>();
 
-  const [step, setStep] = useState<Step>('teams');
+  // Quick match is an optional first step for friendlies that start from scratch.
+  const quickAvailable = !tournamentId && !canonicalMatchId && !editFixtureId && !initialTeamAId && !initialTeamBId;
+  const firstStep: Step = quickAvailable ? 'quick' : 'teams';
+  const [step, setStep] = useState<Step>(firstStep);
+  const [quick, setQuick] = useState(() => emptyQuickMatch(newUuid));
+  const [quickMatchMode, setQuickMatchMode] = useState(false);
   const [format, setFormat] = useState<MatchFormat>(
     initialFormat && FORMATS.includes(initialFormat) ? initialFormat : 'TURF',
   );
@@ -129,6 +138,10 @@ export default function NewMatchScreen() {
   const [knockoutRoundName, setKnockoutRoundName] = useState('QF');
   const teamA = allTeams.find(t => t.id === teamAId);
   const teamB = allTeams.find(t => t.id === teamBId);
+  const bothQuickTeamsSelected = quickMatchMode && teamA?.cloudId === quick.a.teamId && teamB?.cloudId === quick.b.teamId;
+  const needsTeamList = step !== 'quick' && (step === 'teams' || !bothQuickTeamsSelected);
+  const quickTeamACloudId = quickMatchMode ? quick.a.teamId : undefined;
+  const quickTeamBCloudId = quickMatchMode ? quick.b.teamId : undefined;
   const manualGroupStage = fixtureSetup?.stages.find(stage => stage.type === 'GROUP' && stage.config?.manual);
   const manualKnockoutStage = fixtureSetup?.stages.find(stage => stage.type === 'KNOCKOUT' && stage.config?.manual);
   const linkedGroup = fixtureSetup?.groups.find(group => group.id === linkedGroupId && group.stage_id === manualGroupStage?.id);
@@ -149,7 +162,9 @@ export default function NewMatchScreen() {
       setSetupRequestId(draft.requestId);
       setCreatedCloudMatchId(draft.cloudMatchId);
       setCreatedFingerprint(draft.creationFingerprint);
-      setStep(draft.step);
+      setStep(draft.step === 'quick' && !quickAvailable ? 'teams' : draft.step);
+      if (draft.quick) setQuick(draft.quick);
+      setQuickMatchMode(quickAvailable && draft.quickMatchMode === true);
       setFormat(draft.format);
       setTeamAId(draft.teamAId);
       setTeamBId(draft.teamBId);
@@ -166,7 +181,7 @@ export default function NewMatchScreen() {
       if (winnerIsCurrent) dispatchToss({ type: 'restore', state: draft.toss });
     }).finally(() => { if (active) setDraftReady(true); });
     return () => { active = false; };
-  }, [draftKey]);
+  }, [draftKey, quickAvailable]);
 
   useEffect(() => {
     if (!draftKey || !draftReady) return;
@@ -189,15 +204,17 @@ export default function NewMatchScreen() {
         venue,
         scheduledAt,
         toss,
+        quick: quickAvailable ? quick : undefined,
+        quickMatchMode,
       });
     }, 250);
     return () => clearTimeout(timer);
   }, [createdCloudMatchId, createdFingerprint, draftKey, draftReady, format, matchCaptainAId, matchCaptainBId,
-    oversInput, playingCountInput, scheduledAt, selectedAIds, selectedBIds, setupRequestId,
+    oversInput, playingCountInput, quick, quickAvailable, quickMatchMode, scheduledAt, selectedAIds, selectedBIds, setupRequestId,
     step, teamAId, teamBId, toss, venue]);
 
   useEffect(() => {
-    if (!draftReady) return;
+    if (!draftReady || !needsTeamList) return;
     let active = true;
     setTeamsLoading(true);
     (async () => {
@@ -230,19 +247,23 @@ export default function NewMatchScreen() {
         return;
       }
       const eligible = await teamManagementApi.listStandaloneMatchTeams();
-      const localTeams = await teamManagementApi.hydrateTeamsForScoring(eligible.map(team => team.id));
+      if (!active) return;
       const reasonByCloudId = new Map(eligible.map(team => [team.id, team.reason]));
+      for (const id of [quickTeamACloudId, quickTeamBCloudId]) {
+        if (id) reasonByCloudId.set(id, 'MY_TEAM');
+      }
+      const localTeams = await teamManagementApi.hydrateTeamsForScoring([...reasonByCloudId.keys()]);
       if (!active) return;
       setAllTeams(localTeams);
       setTeamReasons(Object.fromEntries(localTeams.flatMap(team => team.cloudId
         ? [[team.id, reasonByCloudId.get(team.cloudId) ?? 'PLAYED_AGAINST']]
         : [])));
-    })().catch(cause => showSetupError(
-      'Could not load match teams',
-      cause instanceof Error ? cause.message : 'Please try again.',
-    )).finally(() => { if (active) setTeamsLoading(false); });
+    })().catch(cause => {
+      if (active) showSetupError('Could not load match teams', cause instanceof Error ? cause.message : 'Please try again.');
+    }).finally(() => { if (active) setTeamsLoading(false); });
     return () => { active = false; };
-  }, [draftReady, auth.session, initialTeamAId, initialTeamBId, tournamentId, reloadAttempt, showSetupError]);
+  }, [draftReady, auth.session, initialTeamAId, initialTeamBId, needsTeamList, quickTeamACloudId, quickTeamBCloudId,
+    tournamentId, reloadAttempt, showSetupError]);
 
   useEffect(() => {
     (async () => {
@@ -259,16 +280,19 @@ export default function NewMatchScreen() {
   }, [teamBId]);
 
   useEffect(() => {
-    const loadEligibility = async () => {
-      if (!teamA?.cloudId || !teamB?.cloudId) return;
-      const [rosterA, rosterB] = await Promise.all([
-        teamManagementApi.listRoster(teamA.cloudId),
-        teamManagementApi.listRoster(teamB.cloudId),
-      ]);
-      setCaptainCloudIdA(rosterA.find(member => member.role === 'CAPTAIN')?.playerId);
-      setCaptainCloudIdB(rosterB.find(member => member.role === 'CAPTAIN')?.playerId);
-    };
-    void loadEligibility().catch(cause => showSetupError('Could not load roster roles', cause instanceof Error ? cause.message : 'Please try again.'));
+    const teamACloudId = teamA?.cloudId;
+    const teamBCloudId = teamB?.cloudId;
+    if (!teamACloudId || !teamBCloudId) return;
+
+    let active = true;
+    void teamManagementApi.listCaptainIds([teamACloudId, teamBCloudId]).then(captains => {
+      if (!active) return;
+      setCaptainCloudIdA(captains.get(teamACloudId));
+      setCaptainCloudIdB(captains.get(teamBCloudId));
+    }).catch(cause => {
+      if (active) showSetupError('Could not load roster roles', cause instanceof Error ? cause.message : 'Please try again.');
+    });
+    return () => { active = false; };
   }, [teamA?.cloudId, teamB?.cloudId, showSetupError]);
 
   // Backouts, replacements and moves change tournament rosters after the first sync.
@@ -306,7 +330,9 @@ export default function NewMatchScreen() {
   const oversPerInnings = Number(oversInput);
   const rules = {
     ...DEFAULT_RULES[format],
-    playersPerSide: Number.isInteger(playingCount) ? playingCount : 0,
+    playersPerSide: quickMatchMode ? Math.max(selectedAIds.length, selectedBIds.length)
+      : Number.isInteger(playingCount) ? playingCount : 0,
+    ...(quickMatchMode && { quickMatch: { teamAPlayers: selectedAIds.length, teamBPlayers: selectedBIds.length } }),
     oversPerInnings: Number.isInteger(oversPerInnings) ? oversPerInnings : 0,
     followOnThreshold: format === 'TURF_TEST'
       ? followOnThresholdForOvers(oversPerInnings)
@@ -331,16 +357,70 @@ export default function NewMatchScreen() {
   }, [canonicalMatchId, createdCloudMatchId, createdFingerprint, creationFingerprint]);
 
   const canProceedTeams = Boolean(teamA && teamB && teamAId !== teamBId);
-  const canProceedPlayers = rules.playersPerSide > 0 && rules.playersPerSide <= 11
-    && rules.playersPerSide <= playersA.length && rules.playersPerSide <= playersB.length
+  const validLineupSizes = quickMatchMode
+    ? selectedAIds.length >= QUICK_MATCH_MIN_PLAYERS && selectedBIds.length >= QUICK_MATCH_MIN_PLAYERS
+    : rules.playersPerSide > 0 && rules.playersPerSide <= 11
+      && selectedAIds.length === rules.playersPerSide && selectedBIds.length === rules.playersPerSide;
+  const canProceedPlayers = validLineupSizes
+    && selectedAIds.every(id => playersA.some(player => player.id === id))
+    && selectedBIds.every(id => playersB.some(player => player.id === id))
     && rules.oversPerInnings > 0 && rules.oversPerInnings <= 100
-    && selectedAIds.length === rules.playersPerSide && selectedBIds.length === rules.playersPerSide
     && Boolean(matchCaptainAId && selectedAIds.includes(matchCaptainAId))
     && Boolean(matchCaptainBId && selectedBIds.includes(matchCaptainBId));
   const canProceedToss = !!tossWinnerId && !!tossChoice;
 
+  const onSaveQuickTeams = async () => {
+    const prepared = prepareQuickMatch(quick);
+    if (prepared.error) {
+      showSetupError('Check the quick match teams', prepared.error);
+      return;
+    }
+    if (saveGate.current) return;
+    saveGate.current = true; setSaving(true); setSetupError(undefined);
+    try {
+      const inputs = Object.values(prepared.teams);
+      const playerIdsByTeam = await quickMatchApi.saveTeams(inputs);
+      const teams = await teamManagementApi.hydrateTeamsForScoring(inputs.map(team => team.teamId));
+      const loadSide = async (side: 'a' | 'b') => {
+        const input = prepared.teams[side];
+        if (!input) return undefined;
+        const playerIds = playerIdsByTeam[input.teamId];
+        const team = teams.find(item => item.cloudId === input.teamId);
+        if (!team || !playerIds) throw new Error('The teams were saved but could not be loaded. Try again.');
+        await keepCloudTeamPlayers(input.teamId, playerIds);
+        const players = await listTeamPlayers(team.id);
+        const playersByCloudId = new Map(players.map(player => [player.cloudId, player.id]));
+        // Preserve typed batting order and use the first player as captain.
+        const selected = playerIds.map(id => playersByCloudId.get(id)).filter(id => id !== undefined);
+        if (selected.length !== playerIds.length) throw new Error('The roster could not be loaded. Try again.');
+        return { team, players, selected };
+      };
+      const savedA = await loadSide('a');
+      const savedB = await loadSide('b');
+      const saved = [savedA, savedB].flatMap(side => side ? [side.team] : []);
+      setAllTeams(current => [...saved, ...current.filter(team => !saved.some(item => item.id === team.id))]);
+      setTeamReasons(current => ({ ...current, ...Object.fromEntries(saved.map(team => [team.id, 'MY_TEAM' as const])) }));
+      if (savedA) {
+        setTeamAId(savedA.team.id); setPlayersA(savedA.players); setSelectedAIds(savedA.selected); setMatchCaptainAId(savedA.selected[0]);
+      }
+      if (savedB) {
+        setTeamBId(savedB.team.id); setPlayersB(savedB.players); setSelectedBIds(savedB.selected); setMatchCaptainBId(savedB.selected[0]);
+      }
+      setQuickMatchMode(true);
+      setStep(savedA && savedB ? 'players' : 'teams');
+    } catch (cause) {
+      showSetupError('Could not save the teams', cause instanceof Error ? cause.message : 'Please try again.');
+    } finally {
+      saveGate.current = false; setSaving(false);
+    }
+  };
+
   const onStart = async () => {
     if (!teamAId || !teamBId || !tossWinnerId || !tossChoice || !teamA || !teamB) return;
+    if (quickMatchMode && !canProceedPlayers) {
+      showSetupError('Check the lineups', `Select at least ${QUICK_MATCH_MIN_PLAYERS} players and a match captain for each team, and enter valid overs.`);
+      return;
+    }
     const scheduledTimestamp = Date.parse(scheduledAt);
     if (!Number.isFinite(scheduledTimestamp)) {
       showSetupError('Invalid date and time', 'Enter a valid ISO date and time.');
@@ -524,7 +604,7 @@ export default function NewMatchScreen() {
       <Stack.Screen options={{ headerShown: false }} />
       <WricketHeader title={step === 'toss' ? 'Toss & start' : 'New match'} backTo="/wricket/live" onBack={() => {
         if (saving) return;
-        if (step !== 'teams') setStep(prevStep(step));
+        if (step !== firstStep) setStep(prevStep(step, bothQuickTeamsSelected));
         else if (router.canGoBack()) router.back();
         else router.replace('/wricket/live');
       }} />
@@ -533,6 +613,10 @@ export default function NewMatchScreen() {
       <View style={{ paddingTop: spacing.md, gap: spacing.lg }}>
         {step === 'review' ? <StepBadge step={step} /> : null}
         {setupError ? <StateNotice error title={setupError.title} detail={setupError.detail} action={{ label: setupError.title.includes('load') ? 'Reload setup' : 'Dismiss message', onPress: () => { setSetupError(undefined); if (setupError.title.includes('load')) setReloadAttempt(value => value + 1); } }} /> : null}
+
+        {step === 'quick' && (
+          <QuickMatchStep draft={quick} onChange={setQuick} disabled={saving || !draftReady} />
+        )}
 
         {step === 'teams' && (
           <View style={{ gap: spacing.lg }}>
@@ -553,10 +637,21 @@ export default function NewMatchScreen() {
               format={format}
               setFormat={setFormat}
               teams={selectableTeams}
+              teamsLoading={teamsLoading}
               teamAId={teamAId}
               teamBId={teamBId}
-              setTeamAId={setTeamAId}
-              setTeamBId={setTeamBId}
+              setTeamAId={id => {
+                if (quickMatchMode && id !== teamAId) {
+                  setPlayersA([]); setSelectedAIds([]); setMatchCaptainAId(undefined);
+                }
+                setTeamAId(id);
+              }}
+              setTeamBId={id => {
+                if (quickMatchMode && id !== teamBId) {
+                  setPlayersB([]); setSelectedBIds([]); setMatchCaptainBId(undefined);
+                }
+                setTeamBId(id);
+              }}
               teamReasons={teamReasons}
               lockFormat={isTournamentMatch}
               venue={venue}
@@ -568,6 +663,7 @@ export default function NewMatchScreen() {
               setOversInput={setOversInput}
               playingCountInput={playingCountInput}
               setPlayingCountInput={setPlayingCountInput}
+              quickMatchMode={quickMatchMode}
             />
           </View>
         )}
@@ -578,11 +674,8 @@ export default function NewMatchScreen() {
             teamB={teamB}
             playersA={playersA}
             playersB={playersB}
-            onChange={async () => {
-              if (teamAId) setPlayersA(await listTeamPlayers(teamAId));
-              if (teamBId) setPlayersB(await listTeamPlayers(teamBId));
-            }}
-            maxPerSide={rules.playersPerSide}
+            onEditMatchSettings={bothQuickTeamsSelected ? () => setStep('teams') : undefined}
+            maxPerSide={quickMatchMode ? undefined : rules.playersPerSide}
             oversInput={oversInput}
             playingCountInput={playingCountInput}
             selectedAIds={selectedAIds}
@@ -622,21 +715,28 @@ export default function NewMatchScreen() {
       </View>
       </ScrollView>
         <View style={{ flexDirection: 'row', gap: spacing.md, paddingVertical: spacing.lg, borderTopWidth: 1, borderTopColor: colors.border }}>
-          {step !== 'teams' && (
+          {step !== firstStep && (
             <Button
               title="Back"
               disabled={saving}
               variant="secondary"
-              onPress={() => setStep(prevStep(step))}
+              onPress={() => setStep(prevStep(step, bothQuickTeamsSelected))}
               style={{ flex: 1 }}
             />
           )}
-          {step === 'teams' && editFixtureId ? (
+          {step === 'quick' ? (
+            <>
+              <Button title="Skip" variant="secondary" disabled={saving || !draftReady} onPress={() => {
+                setSetupError(undefined); setQuickMatchMode(false); setStep('teams');
+              }} style={{ flex: 1 }} />
+              <Button title="Use these teams" disabled={!draftReady} loading={saving} onPress={onSaveQuickTeams} style={{ flex: 2 }} />
+            </>
+          ) : step === 'teams' && editFixtureId ? (
             <Button title="Save fixture" onPress={onSaveFixture} loading={saving} style={{ flex: 1 }} />
           ) : step !== 'review' ? (
             <Button
               title={step === 'teams' ? 'Choose players' : step === 'players' ? 'Continue to toss' : 'Review match'}
-              disabled={step === 'teams' && (teamsLoading || !draftReady)}
+              disabled={step === 'teams' && (!draftReady || (teamsLoading && !bothQuickTeamsSelected))}
               onPress={() => {
                 if (step === 'teams' && !canProceedTeams) {
                   showSetupError('Pick both teams', 'Choose two different teams.');
@@ -644,8 +744,9 @@ export default function NewMatchScreen() {
                 }
                 if (step === 'players' && !canProceedPlayers) {
                   showSetupError(
-                    'Playing XI incomplete',
-                    `Select exactly ${rules.playersPerSide} players and one match captain for each team.`,
+                    quickMatchMode ? 'Check the lineups' : 'Playing XI incomplete',
+                    quickMatchMode ? `Select at least ${QUICK_MATCH_MIN_PLAYERS} players and a match captain for each team, and enter valid overs.`
+                      : `Select exactly ${rules.playersPerSide} players and one match captain for each team.`,
                   );
                   return;
                 }
@@ -656,6 +757,7 @@ export default function NewMatchScreen() {
                   );
                   return;
                 }
+                setSetupError(undefined);
                 setStep(nextStep(step));
               }}
               style={{ flex: 1 }}
@@ -670,15 +772,17 @@ export default function NewMatchScreen() {
 }
 
 function nextStep(s: Step): Step {
-  return s === 'teams' ? 'players' : s === 'players' ? 'toss' : 'review';
+  return s === 'quick' ? 'teams' : s === 'teams' ? 'players' : s === 'players' ? 'toss' : 'review';
 }
-function prevStep(s: Step): Step {
-  return s === 'review' ? 'toss' : s === 'toss' ? 'players' : 'teams';
+function prevStep(s: Step, bothQuickTeamsSelected: boolean): Step {
+  if (bothQuickTeamsSelected && s === 'players') return 'quick';
+  if (bothQuickTeamsSelected && s === 'teams') return 'players';
+  return s === 'review' ? 'toss' : s === 'toss' ? 'players' : s === 'players' ? 'teams' : 'quick';
 }
 
 function StepBadge({ step }: { step: Step }) {
-  const stepNum = { teams: 1, players: 2, toss: 3, review: 4 }[step];
-  const title = { teams: 'Teams & format', players: 'Match rules & Playing XI', toss: 'Toss', review: 'Review' }[step];
+  const stepNum = { quick: 1, teams: 1, players: 2, toss: 3, review: 4 }[step];
+  const title = { quick: 'Quick match', teams: 'Teams & format', players: 'Match rules & Playing XI', toss: 'Toss', review: 'Review' }[step];
   return (
     <View style={{ gap: spacing.sm }}>
       <View style={{ flexDirection: 'row', gap: 6 }}>{[1, 2, 3, 4].map(index => <View key={index} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: index <= stepNum ? colors.accent : colors.border }} />)}</View>
@@ -798,13 +902,14 @@ function TournamentMatchTypePicker({
 }
 
 function TeamsStep({
-  format, setFormat, teams, teamAId, teamBId, setTeamAId, setTeamBId,
+  format, setFormat, teams, teamsLoading, teamAId, teamBId, setTeamAId, setTeamBId,
   teamReasons, lockFormat, venue, scheduledAt, setVenue, setScheduledAt, tournament,
-  oversInput, setOversInput, playingCountInput, setPlayingCountInput,
+  oversInput, setOversInput, playingCountInput, setPlayingCountInput, quickMatchMode,
 }: {
   format: MatchFormat;
   setFormat: (f: MatchFormat) => void;
   teams: Team[];
+  teamsLoading: boolean;
   teamAId: string | null;
   teamBId: string | null;
   setTeamAId: (id: string) => void;
@@ -818,16 +923,23 @@ function TeamsStep({
   tournament: Awaited<ReturnType<typeof getTournament>>;
   oversInput: string; setOversInput: (value: string) => void;
   playingCountInput: string; setPlayingCountInput: (value: string) => void;
+  quickMatchMode: boolean;
 }) {
   return (
     <View style={{ gap: spacing.lg }}>
-      <View><Text variant="overline" tone="muted">Quick match</Text><Text variant="h1" style={{ marginTop: 8 }}>Less setup.{`\n`}More cricket.</Text><Text variant="caption" tone="muted" style={{ marginTop: 9 }}>Choose the teams and confirm today&apos;s playing conditions.</Text></View>
+      <View><Text variant="overline" tone="muted">Match setup</Text><Text variant="h1" style={{ marginTop: 8 }}>Less setup.{`\n`}More cricket.</Text><Text variant="caption" tone="muted" style={{ marginTop: 9 }}>Choose the teams and confirm today&apos;s playing conditions.</Text></View>
 
       <Card>
         <Text variant="overline" tone="muted" style={{ marginBottom: spacing.sm }}>The teams</Text>
-        <TeamPicker label="TEAM A" teams={teams} teamReasons={teamReasons} selectedId={teamAId} excludeId={teamBId} onSelect={setTeamAId} />
-        <View style={{ height: 12 }} />
-        <TeamPicker label="TEAM B" teams={teams} teamReasons={teamReasons} selectedId={teamBId} excludeId={teamAId} onSelect={setTeamBId} />
+        {teamsLoading && teams.length === 0 ? (
+          <Text variant="caption" tone="muted" accessibilityLiveRegion="polite">Loading teams…</Text>
+        ) : (
+          <>
+            <TeamPicker label="TEAM A" teams={teams} teamReasons={teamReasons} selectedId={teamAId} excludeId={teamBId} onSelect={setTeamAId} />
+            <View style={{ height: 12 }} />
+            <TeamPicker label="TEAM B" teams={teams} teamReasons={teamReasons} selectedId={teamBId} excludeId={teamAId} onSelect={setTeamBId} />
+          </>
+        )}
       </Card>
 
       <Card>
@@ -862,7 +974,7 @@ function TeamsStep({
         </ScrollView>}
         {lockFormat ? <Text variant="bodyStrong" style={{ marginTop: 14 }}>{oversInput} overs · {playingCountInput}-a-side</Text> : <View style={styles.ruleInputs}>
           <View style={{ flex: 1 }}><Text variant="caption" tone="muted">OVERS</Text><TextInput accessibilityLabel="Overs" value={oversInput} onChangeText={setOversInput} keyboardType="number-pad" style={styles.input} /></View>
-          <View style={{ flex: 1 }}><Text variant="caption" tone="muted">PLAYERS PER SIDE</Text><TextInput accessibilityLabel="Players per side" value={playingCountInput} onChangeText={setPlayingCountInput} keyboardType="number-pad" style={styles.input} /></View>
+          {!quickMatchMode && <View style={{ flex: 1 }}><Text variant="caption" tone="muted">PLAYERS PER SIDE</Text><TextInput accessibilityLabel="Players per side" value={playingCountInput} onChangeText={setPlayingCountInput} keyboardType="number-pad" style={styles.input} /></View>}
         </View>}
       </Card>
 
@@ -900,9 +1012,9 @@ function TeamsStep({
         )}
       </View>
 
-      {teams.length < 2 && (
+      {!teamsLoading && teams.length < 2 && (
         <Text variant="caption" tone="muted">
-          You need at least two teams you play for or have played against.
+          You need at least two teams. Go back to Quick match to create them, or use teams you play for or have played against.
         </Text>
       )}
     </View>
@@ -963,11 +1075,11 @@ function PlayersStep({
   playingCountInput, selectedAIds, selectedBIds,
   setSelectedAIds, setSelectedBIds,
   captainCloudIdA, captainCloudIdB,
-  lockRules,
+  lockRules, onEditMatchSettings,
   matchCaptainAId, matchCaptainBId, setMatchCaptainAId, setMatchCaptainBId, onError,
 }: {
-  teamA: Team; teamB: Team; playersA: User[]; playersB: User[]; onChange: () => void;
-  maxPerSide: number; oversInput: string; playingCountInput: string;
+  teamA: Team; teamB: Team; playersA: User[]; playersB: User[]; onEditMatchSettings?: () => void;
+  maxPerSide?: number; oversInput: string; playingCountInput: string;
   selectedAIds: string[]; selectedBIds: string[];
   setSelectedAIds: React.Dispatch<React.SetStateAction<string[]>>;
   setSelectedBIds: React.Dispatch<React.SetStateAction<string[]>>;
@@ -978,6 +1090,7 @@ function PlayersStep({
   onError: (title: string, detail: string) => void;
 }) {
   const [query, setQuery] = useState('');
+  const flexibleLineups = maxPerSide === undefined;
   const filter = (players: User[]) => players.filter(player => player.name.toLowerCase().includes(query.trim().toLowerCase()));
   useEffect(() => {
     setSelectedAIds(current => fitPlayingSelection(current, playersA, maxPerSide, captainCloudIdA));
@@ -986,19 +1099,38 @@ function PlayersStep({
   useEffect(() => {
     const squadCaptainA = playersA.find(player => player.cloudId === captainCloudIdA);
     const squadCaptainB = playersB.find(player => player.cloudId === captainCloudIdB);
+    if (flexibleLineups) {
+      if (!matchCaptainAId || !selectedAIds.includes(matchCaptainAId)) {
+        setMatchCaptainAId(squadCaptainA && selectedAIds.includes(squadCaptainA.id) ? squadCaptainA.id : selectedAIds[0]);
+      }
+      if (!matchCaptainBId || !selectedBIds.includes(matchCaptainBId)) {
+        setMatchCaptainBId(squadCaptainB && selectedBIds.includes(squadCaptainB.id) ? squadCaptainB.id : selectedBIds[0]);
+      }
+      return;
+    }
     if (!matchCaptainAId && squadCaptainA && selectedAIds.includes(squadCaptainA.id)) setMatchCaptainAId(squadCaptainA.id);
     if (!matchCaptainBId && squadCaptainB && selectedBIds.includes(squadCaptainB.id)) setMatchCaptainBId(squadCaptainB.id);
-  }, [captainCloudIdA, captainCloudIdB, matchCaptainAId, matchCaptainBId, playersA, playersB, selectedAIds, selectedBIds, setMatchCaptainAId, setMatchCaptainBId]);
+  }, [captainCloudIdA, captainCloudIdB, flexibleLineups, matchCaptainAId, matchCaptainBId, playersA, playersB, selectedAIds, selectedBIds, setMatchCaptainAId, setMatchCaptainBId]);
   useEffect(() => {
+    if (flexibleLineups) return;
     if (matchCaptainAId && !selectedAIds.includes(matchCaptainAId)) setMatchCaptainAId(undefined);
     if (matchCaptainBId && !selectedBIds.includes(matchCaptainBId)) setMatchCaptainBId(undefined);
-  }, [matchCaptainAId, matchCaptainBId, selectedAIds, selectedBIds, setMatchCaptainAId, setMatchCaptainBId]);
+  }, [flexibleLineups, matchCaptainAId, matchCaptainBId, selectedAIds, selectedBIds, setMatchCaptainAId, setMatchCaptainBId]);
   return (
     <View style={{ gap: spacing.lg }}>
-      <View><Text variant="h1">The playing {maxPerSide}.</Text><Text variant="caption" tone="muted" style={{ marginTop: 9 }}>Confirm the players taking the field today.</Text></View>
-      <Card style={styles.rulesCard}><View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}><Text variant="overline" tone="muted">Playing conditions</Text>{lockRules ? <Text variant="overline" tone="muted">Tournament locked</Text> : null}</View><Text variant="bodyStrong" style={{ marginTop: 10 }}>{oversInput} overs · {playingCountInput}-a-side</Text></Card>
+      <View><Text variant="h1">{flexibleLineups ? 'Choose your players.' : `The playing ${maxPerSide}.`}</Text><Text variant="caption" tone="muted" style={{ marginTop: 9 }}>Confirm the players taking the field today.</Text></View>
+      <Card style={styles.rulesCard}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
+          <Text variant="overline" tone="muted">Playing conditions</Text>
+          {lockRules ? <Text variant="overline" tone="muted">Tournament locked</Text> : null}
+        </View>
+        <Text variant="bodyStrong" style={{ marginTop: 10 }}>{oversInput} overs{!flexibleLineups && ` · ${playingCountInput}-a-side`}</Text>
+        {onEditMatchSettings && (
+          <Button title="Edit match settings" variant="secondary" size="sm" onPress={onEditMatchSettings} style={{ alignSelf: 'flex-start' }} />
+        )}
+      </Card>
       <TextInput value={query} onChangeText={setQuery} placeholder="Search players…" placeholderTextColor={colors.textDim} style={styles.searchInput} />
-      <Text variant="caption" tone="muted">Select the Playing XI and one match captain for each team.</Text>
+      <Text variant="caption" tone="muted">{flexibleLineups ? `Select at least ${QUICK_MATCH_MIN_PLAYERS} players per team. Lineups can be different sizes.` : 'Select the Playing XI and one match captain for each team.'}</Text>
       <TeamPlayersBlock team={teamA} players={filter(playersA)} selectedIds={selectedAIds} max={maxPerSide} setSelectedIds={setSelectedAIds} captainId={matchCaptainAId} setCaptainId={setMatchCaptainAId} onError={onError} />
       <TeamPlayersBlock team={teamB} players={filter(playersB)} selectedIds={selectedBIds} max={maxPerSide} setSelectedIds={setSelectedBIds} captainId={matchCaptainBId} setCaptainId={setMatchCaptainBId} onError={onError} />
     </View>
@@ -1008,7 +1140,7 @@ function PlayersStep({
 function TeamPlayersBlock({
   team, players, selectedIds, max, setSelectedIds, captainId, setCaptainId, onError,
 }: {
-  team: Team; players: User[]; selectedIds: string[]; max: number;
+  team: Team; players: User[]; selectedIds: string[]; max?: number;
   setSelectedIds: React.Dispatch<React.SetStateAction<string[]>>;
   captainId?: string; setCaptainId: (value?: string) => void;
   onError: (title: string, detail: string) => void;
@@ -1016,13 +1148,13 @@ function TeamPlayersBlock({
   const router = useRouter();
   const togglePlayer = (player: User) => setSelectedIds(current => {
     if (current.includes(player.id)) {
-      if (captainId === player.id) {
+      if (max !== undefined && captainId === player.id) {
         setCaptainId(undefined);
         onError('Select a new match captain', `${player.name} was removed from the Playing XI. Choose another selected player as captain.`);
       }
       return current.filter(id => id !== player.id);
     }
-    if (current.length >= max) return current;
+    if (max !== undefined && current.length >= max) return current;
     return [...current, player.id];
   });
 
@@ -1033,12 +1165,12 @@ function TeamPlayersBlock({
           <Text variant="caption" style={{ color: palette.black, fontWeight: '800' }}>{team.shortName}</Text>
         </View>
         <Text variant="bodyStrong" style={{ flex: 1 }}>{team.name}</Text>
-        <Text variant="caption" tone={selectedIds.length === max ? 'accent' : 'muted'}>{selectedIds.length}/{max} selected</Text>
+        <Text variant="caption" tone={selectedIds.length === max ? 'accent' : 'muted'}>{selectedIds.length}{max !== undefined && `/${max}`} selected</Text>
       </View>
 
       <Card>
         {players.length === 0 && (
-          <Text variant="caption" tone="muted">No signed-in players have joined this team yet.</Text>
+          <Text variant="caption" tone="muted">This team has no players yet.</Text>
         )}
         {players.map((p, i) => {
           const selected = selectedIds.includes(p.id);
@@ -1053,7 +1185,7 @@ function TeamPlayersBlock({
           </Pressable>;
         })}
 
-        {team.cloudId && players.length < max && (
+        {team.cloudId && players.length < (max ?? QUICK_MATCH_MIN_PLAYERS) && (
           <Pressable
             onPress={() => router.push({ pathname: '/wricket/team/[id]', params: { id: team.cloudId! } })}
             style={styles.addRow}
@@ -1067,9 +1199,13 @@ function TeamPlayersBlock({
   );
 }
 
-function fitPlayingSelection(current: string[], players: User[], count: number, captainCloudId?: string): string[] {
-  if (!Number.isInteger(count) || count < 1) return [];
+function fitPlayingSelection(current: string[], players: User[], count?: number, captainCloudId?: string): string[] {
   const available = new Set(players.map(player => player.id));
+  if (count === undefined) {
+    const kept = current.filter(id => available.has(id));
+    return kept.length ? kept : players.map(player => player.id);
+  }
+  if (!Number.isInteger(count) || count < 1) return [];
   const captain = players.find(player => player.cloudId === captainCloudId);
   const kept = current.filter(id => available.has(id)).slice(0, count);
   if (captain && !kept.includes(captain.id)) {
@@ -1101,7 +1237,7 @@ function ReviewStep({
         <Text variant="caption" tone="muted">FORMAT</Text>
         <Text variant="h3" style={{ marginTop: 4 }}>{FORMAT_LABEL[format]}</Text>
         <Text variant="caption" tone="dim" style={{ marginTop: 4 }}>
-          {r.oversPerInnings} overs · {r.inningsPerTeam} innings · {r.playersPerSide}-a-side
+          {r.oversPerInnings} overs · {r.inningsPerTeam} innings{!r.quickMatch && ` · ${r.playersPerSide}-a-side`}
           {r.followOnEnabled ? ` · follow-on @ ${r.followOnThreshold}` : ''}
         </Text>
       </Card>
