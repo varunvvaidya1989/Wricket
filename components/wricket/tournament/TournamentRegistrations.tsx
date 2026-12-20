@@ -1,3 +1,4 @@
+import { isAuctionYodhaImportBuildEnabled } from '@/lib/wricket/tournament/auctionYodhaRelease';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -167,7 +168,8 @@ export function TournamentRegistrationManagement({ tournamentId, accountId, team
   const router = useRouter();
   const { enabled: importEnabled } = useSportFeatureFlag('tournament_excel_import', 'CRICKET', accountId);
   const poolSaved = importEnabled && data.settings?.entry_mode === 'PLAYER_POOL';
-  const { enabled: auctionEnabled } = useSportFeatureFlag('auction_yodha_import', 'CRICKET', accountId);
+  const auctionFlag = useSportFeatureFlag('auction_yodha_import', 'CRICKET', accountId);
+  const auctionEnabled = isAuctionYodhaImportBuildEnabled() && auctionFlag.enabled;
   const changes = usePlayerChanges(tournamentId, poolSaved, data.applications);
   const refreshPlayers = async () => { await onTeamsChanged(); await data.run(async () => undefined); };
   const [draft, setDraft] = useState<RegistrationSettings | null>(null);

@@ -8,6 +8,8 @@ const child = spawn(process.execPath, ['node_modules/expo/bin/cli', 'start', '--
     ...process.env,
     CI: '1', EXPO_OFFLINE: '1', EXPO_NO_DOTENV: '1', EXPO_NO_TELEMETRY: '1',
     APP_ENV: 'test', EXPO_PUBLIC_WRICKET_E2E: 'true',
+    // The test server shows every flagged screen; the server flags still decide.
+    EXPO_PUBLIC_ENABLE_AUCTION_YODHA_IMPORT: 'true',
     EXPO_PUBLIC_SUPABASE_URL: config.backendURL,
     EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: config.publishableKey,
   },
