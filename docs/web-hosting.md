@@ -6,6 +6,12 @@ Hosting subdomain is `sportstageapp`; omit `--dev-domain` when deploying.
 
 ## Latest verified deployment
 
+20 December 2026. Production deployment **0n38nbl711** at **https://sportstageapp.expo.app** from `a9749d1` (branch `feature/auction-yodha-import`): Quick Match, every squad match in My matches, Excel player import (server flag `tournament_excel_import`), the tournament screens redesign and the phone-only AuctionYodha change. **Live video off** (`EXPO_PUBLIC_ENABLE_LIVE_VIDEO=false`, which also hides YouTube) and **AuctionYodha import off** (`EXPO_PUBLIC_ENABLE_AUCTION_YODHA_IMPORT=false`); broadcast scores on. Entry bundle SHA-256 `4cb1e754514a716e77138ed5e1ea862e63d36faf245f2f43df69971abf2ae6a0` matches the export. Gate: lint, types, env and architecture checks, web export and **1,904 of 1,905 tests** (the YouTube end-to-end test fails because it fixes a 16 December go-live time; it fails the same without these changes). AuctionYodha web spec 4/4 with the build switch on. Preview and production guest pages loaded with zero browser errors; signed-in screens were not checked in a browser. Rollback: **zb50qjxuwj**.
+
+The same commit with **live video and AuctionYodha import on** is at **https://sportstageapp--tournament-import-test.expo.app** (deployment **y8y7ydvbci**, entry bundle SHA-256 `6f1ba927edba65c113ca1b9169f3a850848f33d9be138934287ec2c0ae53b362`, matches the export). Never deploy that export with `--prod`. Export each build with `--clear`: Metro's cache does not key on `EXPO_PUBLIC_` values.
+
+## Previous deployment (17 December 2026)
+
 17 December 2026. Production deployment **zb50qjxuwj** at **https://sportstageapp.expo.app** shows every squad match in My matches (cricket and other sports). Built from `13434bc` (branch `build/android-quick-match-20261216`) plus the uncommitted My matches change, without the YouTube work; live video off, broadcast scores on. Full gate: **1,591 tests / 214 files**. Preview and production passed guest page checks with zero browser errors, and the hosted entry bundle matches the export, SHA-256 `5d6cabdfcc192ecae631139e689454108c9fb7d247f6d94c3bf7adc6fbedd49a`. The signed-in My matches screen was not checked in a browser. Rollback: **p03w0a6a0h** (Quick Match, 16 December 2026).
 
 ## Previous live video deployments
