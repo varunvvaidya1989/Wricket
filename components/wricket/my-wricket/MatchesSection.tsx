@@ -57,7 +57,7 @@ export function MatchesSection() {
     return <View style={styles.center}>
       <MaterialCommunityIcons name="account-lock-outline" size={34} color={colors.textMuted} />
       <Text variant="h3">Sign in to see your matches</Text>
-      <Text tone="muted" style={styles.centerText}>Matches appear here when your player profile is selected in a playing XI.</Text>
+      <Text tone="muted" style={styles.centerText}>Every match your teams play appears here, including quick and tournament matches.</Text>
       <Pressable onPress={() => router.push('/account')} style={styles.primaryButton}><Text variant="bodyStrong" style={styles.primaryButtonText}>SIGN IN</Text></Pressable>
     </View>;
   }
@@ -82,7 +82,7 @@ export function MatchesSection() {
         {!loading && !error && visibleMatches.length === 0 ? <View style={styles.empty}>
           <MaterialCommunityIcons name="calendar-blank-outline" size={30} color={colors.textDim} />
           <Text variant="h3">{filter === 'ALL' ? 'No matches yet' : `No ${FILTERS.find(item => item.id === filter)?.label.toLowerCase()} matches`}</Text>
-          <Text tone="muted" style={styles.centerText}>Your match list will update when you are named in a playing XI.</Text>
+          <Text tone="muted" style={styles.centerText}>Matches appear here when you are in a team’s squad or playing XI.</Text>
         </View> : null}
         <View style={styles.list}>
           {visibleMatches.map(match => (
@@ -102,7 +102,7 @@ export function MatchCard({ match, onPress }: { match: PlayerMatchItem; onPress:
   const category = playerMatchCategory(match.status);
   const contribution = match.runs !== undefined || match.wickets !== undefined
     ? `${match.runs ?? 0} runs · ${match.wickets ?? 0} wickets`
-    : undefined;
+    : match.squadOnly ? 'In the squad' : undefined;
   return (
     <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.matchCard, category === 'LIVE' && styles.liveCard, pressed && styles.pressed]}>
       <View style={styles.matchMeta}>

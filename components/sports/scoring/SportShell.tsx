@@ -11,7 +11,7 @@ export function SportShellHome({ sportId }: { sportId: ScoringSportId }) {
   const auth = useAuth();
   const name = SPORT_CONFIGS[sportId].name;
   const base = `/${SPORT_PRESENTATION[sportId].routeSegment}`;
-  const { matches, loading, error, retry } = useSportMatches(sportId);
+  const { matches, loading, error, retry } = useSportMatches(sportId, { includeSquad: true });
   const resume = matches.find(match => match.status === 'LIVE' && match.createdBy === auth.session?.user.id);
   const open = (route: string) => router.push(`${base}/${route}` as Href);
   return <StagePage>
@@ -34,7 +34,7 @@ export function SportShellHub({ sportId }: { sportId: ScoringSportId }) {
   const router = useRouter();
   const auth = useAuth();
   const base = `/${SPORT_PRESENTATION[sportId].routeSegment}`;
-  const { matches, loading, error, retry } = useSportMatches(sportId);
+  const { matches, loading, error, retry } = useSportMatches(sportId, { includeSquad: true });
   const scoring = matches.filter(match => match.status === 'LIVE' && match.createdBy === auth.session?.user.id);
   const completed = matches.filter(match => match.status === 'COMPLETED').length;
   const open = (route: string) => router.push(`${base}/${route}` as Href);

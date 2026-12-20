@@ -49,8 +49,8 @@ describe('cloud sport scoring flow', () => {
   });
 
   it('derives match history and sport statistics from participating cloud match logs', () => {
-    expect(matchesScreen).toContain('useSportMatches(sportId)');
-    expect(matchHook).toContain('sportScoringApi.listMine({ accountId, sportId: sport.id })');
+    expect(matchesScreen).toContain('useSportMatches(sportId, { includeSquad: true })');
+    expect(matchHook).toContain('sportScoringApi.listMine({ accountId, sportId: sport.id, includeSquad })');
     expect(matchesScreen).not.toContain('listScoringSessions');
     expect(statsScreen).toContain('useSportMatches(sportId)');
     expect(statsScreen).toContain('analyzePlayer(sportId, filtered');

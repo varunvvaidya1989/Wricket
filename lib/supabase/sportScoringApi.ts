@@ -54,7 +54,8 @@ export const sportScoringApi = {
     return listAccountMatches(input, true);
   },
 
-  async listMine(input: { sportId: string; accountId: string; limit?: number }): Promise<SportCloudMatchFeed[]> {
+  /** includeSquad adds tournament matches played by the account's squads. */
+  async listMine(input: { sportId: string; accountId: string; limit?: number; includeSquad?: boolean }): Promise<SportCloudMatchFeed[]> {
     return listAccountMatches(input, false);
   },
 
@@ -192,7 +193,7 @@ export const sportScoringApi = {
 };
 
 async function listAccountMatches(
-  input: { sportId: string; accountId: string; limit?: number },
+  input: { sportId: string; accountId: string; limit?: number; includeSquad?: boolean },
   creatorOnly: boolean,
 ): Promise<SportCloudMatchFeed[]> {
   const client = getSupabaseClient();
@@ -207,16 +208,24 @@ async function listAccountMatches(
     .select('id, sport_id, competition_id, entrant_a_id, entrant_b_id, match_format, status, current_sequence, updated_at, side_a_players, side_b_players, rules_snapshot, created_by')
     .eq('sport_id', input.sportId);
   const limit = input.limit ?? 100;
-  const [owned, participating] = await Promise.all([
+  const squadEntryIds = input.includeSquad ? await listSquadEntryIds(input) : [];
+  const bySquad = (column: 'entrant_a_id' | 'entrant_b_id') => readIdChunks(squadEntryIds, async chunk => {
+    const { data, error } = await matchQuery().in(column, chunk).order('updated_at', { ascending: false }).order('id').limit(limit);
+    if (error) throw error;
+    return data ?? [];
+  });
+  const [owned, participating, squadA, squadB] = await Promise.all([
     matchQuery().eq('created_by', input.accountId).order('updated_at', { ascending: false }).order('id').limit(limit),
     readIdChunks(participantMatchIds, async chunk => {
       const { data, error } = await matchQuery().in('id', chunk).order('updated_at', { ascending: false }).order('id').limit(limit);
       if (error) throw error;
       return data ?? [];
     }),
+    bySquad('entrant_a_id'),
+    bySquad('entrant_b_id'),
   ]);
   if (owned.error) throw owned.error;
-  const matches = [...new Map([...(owned.data ?? []), ...participating].map(match => [String(match.id), match])).values()]
+  const matches = [...new Map([...(owned.data ?? []), ...participating, ...squadA, ...squadB].map(match => [String(match.id), match])).values()]
     .sort((left, right) => String(right.updated_at).localeCompare(String(left.updated_at)) || String(left.id).localeCompare(String(right.id)))
     .slice(0, limit);
   const matchIds = matches.map((match) => String(match.id));
@@ -250,6 +259,17 @@ async function listAccountMatches(
       (playerResult.data ?? []).filter((player) => String(player.scoring_match_id) === matchId),
     );
   });
+}
+
+async function listSquadEntryIds(input: { sportId: string; accountId: string }): Promise<string[]> {
+  const client = getSupabaseClient();
+  const { data: profiles, error } = await client.from('sport_profiles').select('id')
+    .eq('account_id', input.accountId).eq('sport_id', input.sportId);
+  if (error) throw error;
+  const squads = await readIdChunks((profiles ?? []).map(row => String(row.id)), chunk => readPages((start, end) =>
+    client.from('sport_squad_members').select('squad_entry_id').in('sport_profile_id', chunk)
+      .in('status', ['ACCEPTED', 'APPROVED']).order('squad_entry_id').order('id').range(start, end)));
+  return squads.map(row => String(row.squad_entry_id));
 }
 
 function stringArray(value: unknown): string[] {

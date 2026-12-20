@@ -6,6 +6,10 @@ Hosting subdomain is `sportstageapp`; omit `--dev-domain` when deploying.
 
 ## Latest verified deployment
 
+17 December 2026. Production deployment **zb50qjxuwj** at **https://sportstageapp.expo.app** shows every squad match in My matches (cricket and other sports). Built from `13434bc` (branch `build/android-quick-match-20261216`) plus the uncommitted My matches change, without the YouTube work; live video off, broadcast scores on. Full gate: **1,591 tests / 214 files**. Preview and production passed guest page checks with zero browser errors, and the hosted entry bundle matches the export, SHA-256 `5d6cabdfcc192ecae631139e689454108c9fb7d247f6d94c3bf7adc6fbedd49a`. The signed-in My matches screen was not checked in a browser. Rollback: **p03w0a6a0h** (Quick Match, 16 December 2026).
+
+## Previous live video deployments
+
 15 December 2026. Production deployment **enzv14ojeh** at **https://sportstageapp.expo.app** turns **live video off** and keeps broadcast scores on (`EXPO_PUBLIC_LIVE_BROADCAST=true`, `EXPO_PUBLIC_ENABLE_LIVE_VIDEO` unset), from source `0f743e7`. Hosted entry bundle matches the export, SHA-256 `04847ca8b98f96e647c238ee54fcba36b4b2296dada76182d8e5adae5f8723b0`. Full gate: **1,376 tests / 200 files**. Rollback: **wf9ig05txb**.
 
 Live video is tested separately at **https://sportstageapp--live-video-test.expo.app** (deployment **4w8ntmjw9o**, 15 December 2026, source `40796bb`, adds badminton live video; live video and broadcast scores on; entry bundle SHA-256 `03a56ecbba936009dd1c771fda9d5f8f12acd2f2f85c6fbab27fa1f499003e33` matches the hosted file; previous preview **fih8d0c2wm**). Never deploy that export with `--prod`.

@@ -1,5 +1,6 @@
 import { readIdChunks, readPages } from './readPages';
 import { getSupabaseClient } from './client';
+import { matchResultForTeam } from '@/lib/wricket/player-matches';
 import { activeStatisticsBalls, bowlerCreditedWicket, matchesInPeriod, type PerformancePeriod } from '@/lib/wricket/presentation/completedStatistics';
 
 export interface PerformanceFormEntry {
@@ -163,12 +164,8 @@ export function aggregatePersonalStatistics(
     .map(match => {
       const ownTeamId = playerTeamByMatch.get(match.id);
       const opponentId = ownTeamId === match.team_a_id ? match.team_b_id : match.team_a_id;
-      const winnerId = match.result?.winnerTeamId ?? match.result?.winner_team_id;
-      const kind = String(match.result?.kind ?? match.result?.result_kind ?? '');
       const contribution = perMatch.get(match.id) ?? { runs: 0, balls: 0, wickets: 0, runsConceded: 0 };
-      const result: PerformanceHistoryEntry['result'] = kind === 'TIE' || kind === 'DRAW'
-        ? 'T'
-        : !winnerId || kind === 'NO_RESULT' ? 'NR' : winnerId === ownTeamId ? 'W' : 'L';
+      const result = matchResultForTeam(match.result, ownTeamId);
       return {
         matchId: match.id,
         opponentName: teamNames.get(opponentId) ?? 'Opponent',

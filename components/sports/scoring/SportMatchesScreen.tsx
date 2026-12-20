@@ -16,7 +16,7 @@ export function SportMatchesScreen({ sportId }: { sportId: ScoringSportId }) {
   const params = useLocalSearchParams<{ status?: string; q?: string }>();
   const status = ['LIVE', 'COMPLETED'].includes(params.status ?? '') ? params.status : 'ALL';
   const query = typeof params.q === 'string' ? params.q.slice(0, 120) : '';
-  const { matches, loading, error, retry } = useSportMatches(sportId);
+  const { matches, loading, error, retry } = useSportMatches(sportId, { includeSquad: true });
   const name = SPORT_CONFIGS[sportId].name;
   const base = `/${SPORT_PRESENTATION[sportId].routeSegment}`;
   // Live video badges (flag on, streaming sports only): one query for the live matches listed.
