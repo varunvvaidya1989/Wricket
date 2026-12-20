@@ -2,7 +2,6 @@ import { FixturePagination, fixturePageSize } from '@/components/wricket/fixture
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
-  FlatList,
   Image,
   Linking,
   Modal,
@@ -554,13 +553,9 @@ function FixturesView({
   }
 
   return (
-    <FlatList
-      scrollEnabled={false}
-      data={shownMatches}
-      keyExtractor={m => m.id}
-      ItemSeparatorComponent={() => <View style={{ height: spacing.sm }} />}
-      contentContainerStyle={{ paddingVertical: spacing.md, paddingBottom: spacing.xxxl }}
-      ListHeaderComponent={
+    // A plain View, not FlatList scrollEnabled={false}: on web that sets
+    // touch-action: none, so swipes starting on a fixture could not scroll the page.
+    <View style={{ paddingVertical: spacing.md, paddingBottom: spacing.xxxl }}>
         <View style={{ gap: spacing.sm, marginBottom: spacing.lg }}>
           <View style={styles.fixtureTabs}>
             {(['UPCOMING', 'LIVE', 'PAST'] as const).map(item => (
@@ -707,13 +702,13 @@ function FixturesView({
             </Text>
           )}
         </View>
-      }
-      renderItem={({ item, index }) => {
+      <View style={{ gap: spacing.sm }}>
+      {shownMatches.map(item => {
         const a = teamMap.get(item.teamAId);
         const b = teamMap.get(item.teamBId);
         const isCompleted = item.status === 'COMPLETED';
         return (
-          <View style={{ gap: spacing.sm }}>
+          <View key={item.id} style={{ gap: spacing.sm }}>
           <Card
             onPress={() => onGuestMatch ? onGuestMatch(item.id) :
               router.push({
@@ -753,8 +748,9 @@ function FixturesView({
           </Card>
           </View>
         );
-      }}
-    />
+      })}
+      </View>
+    </View>
   );
 }
 
