@@ -49,7 +49,8 @@
         "APP_ENV": "preview",
         "EXPO_PUBLIC_SUPABASE_URL": "https://lzgnuqwvsioinwwrsdvn.supabase.co",
         "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_fJTEMeoW5pPTS2MFYSvRjA_GpRoFN2I",
-        "EXPO_PUBLIC_ENABLE_NON_CRICKET_SPORTS": "true"
+        "EXPO_PUBLIC_ENABLE_NON_CRICKET_SPORTS": "true",
+        "EXPO_PUBLIC_ENABLE_AUCTION_YODHA_IMPORT": "true"
       },
       "android": {
         "buildType": "apk"
