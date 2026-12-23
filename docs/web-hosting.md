@@ -122,7 +122,7 @@ PowerShell:
 
 ```powershell
 $env:APP_ENV = 'production'
-$env:EXPO_PUBLIC_ENABLE_NON_CRICKET_SPORTS = 'true'
+$env:EXPO_PUBLIC_ENABLE_NON_CRICKET_SPORTS = 'false' # 'true' shows the other sports
 npm run build:check
 eas deploy --environment production
 ```

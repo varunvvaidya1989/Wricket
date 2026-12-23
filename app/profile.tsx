@@ -6,6 +6,7 @@ import { StageButton, StageIntro, StageList, StageNotice, StagePage, StageRow, S
 import { useGlobalProfile } from '@/hooks/useGlobalProfile';
 import { sportResultsApi, type MySportStatistic } from '@/lib/supabase/sportResultsApi';
 import { sportLetters } from '@/lib/sports/platform/connectedExperience';
+import { NON_CRICKET_SPORTS_ENABLED } from '@/lib/sports/platform/sportRelease';
 import { authErrorMessage } from '@/lib/supabase/authErrors';
 
 export default function GlobalProfileScreen() {
@@ -53,7 +54,7 @@ export default function GlobalProfileScreen() {
       </View>
       {preview ? <><StageIntro eyebrow="PUBLIC IDENTITY" title="How players see you." description="Your name and photo identify you to other players. Email and mobile stay in your private account settings." /><StageNotice>This is a preview of your identity. Public sport cards are shared only through each sport’s visibility settings.</StageNotice><StageButton title="Edit identity" onPress={() => router.push('/account?section=identity')} /></> : <>
       <StageButton title="View public profile" onPress={() => router.push('/profile?view=public')} />
-      <StageText variant="eyebrow" muted>YOUR SPORTS</StageText>
+      <StageText variant="eyebrow" muted>{NON_CRICKET_SPORTS_ENABLED ? 'YOUR SPORTS' : 'YOUR CRICKET'}</StageText>
       {data.partial ? <StageNotice retry={() => void reload()}>Some cricket activity is unavailable. Your sport access is unaffected.</StageNotice> : null}
       {statsError ? <StageNotice retry={() => setStatsAttempt(value => value + 1)}>{statsError}</StageNotice> : null}
       <StageList>{data.sports.map(summary => {
@@ -63,7 +64,7 @@ export default function GlobalProfileScreen() {
       })}</StageList>
       {!data.sports.length ? <StageNotice>No sports connected. Choose your sports in Account & privacy.</StageNotice> : null}
       <StageText variant="eyebrow" muted>YOUR ACCOUNT</StageText>
-      <StageList><StageRow symbol="↗" title="Account & privacy" detail="Identity, connected sports and security" onPress={() => router.push('/account')} /><StageRow symbol="↗" title="Notifications" detail="Invitations and match updates" onPress={() => router.push('/notifications')} /><StageRow symbol="?" title="Help with a task" detail="How to use SportStage" onPress={() => router.push('/manual')} /></StageList>
+      <StageList><StageRow symbol="↗" title="Account & privacy" detail={`Identity, ${NON_CRICKET_SPORTS_ENABLED ? 'connected sports' : 'sign-in'} and security`} onPress={() => router.push('/account')} /><StageRow symbol="↗" title="Notifications" detail="Invitations and match updates" onPress={() => router.push('/notifications')} /><StageRow symbol="?" title="Help with a task" detail="How to use SportStage" onPress={() => router.push('/manual')} /></StageList>
       {signOutError ? <StageNotice danger>{signOutError}</StageNotice> : null}
       <StageButton title="Sign out" loading={signingOut} onPress={() => void signOut()} />
       </>}

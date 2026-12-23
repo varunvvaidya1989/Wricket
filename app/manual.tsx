@@ -5,6 +5,8 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 
 import { StageButton, StageField, StageIntro, StageList, StageNotice, StagePage, StageRow, StageText, stageColors as colors } from '@/components/sports/platform/StageUI';
 
+import { NON_CRICKET_SPORTS_ENABLED } from '@/lib/sports/platform/sportRelease';
+
 type ManualSection = {
   id: string;
   icon: keyof typeof MaterialCommunityIcons.glyphMap;
@@ -15,7 +17,7 @@ type ManualSection = {
   note?: string;
 };
 
-const sections: ManualSection[] = [
+const allSportsGuides: ManualSection[] = [
   {
     id: 'account', icon: 'account-circle-outline', title: 'Set up your player account',
     summary: 'Choose sports, set a primary sport, and make yourself available for matches.', path: 'Profile picture → Edit profile & account',
@@ -126,7 +128,56 @@ const sections: ManualSection[] = [
 
 const recovery: ManualSection = { id: 'recovery', icon: 'lock-reset', title: 'Recover my account', summary: 'Request a fresh recovery link.', path: 'Sign in > Forgot password', steps: ['Open Forgot password and enter your account email.', 'Use the newest recovery email and keep it private.', 'Choose a new password. If the link expired, request another one.'] };
 const invitation: ManualSection = { id: 'join-team', icon: 'account-group-outline', title: 'Join my team', summary: 'Review an invitation before joining.', path: 'Captain or organiser invitation link', steps: ['Open the invitation link shared by your captain or organiser.', 'Sign in and check the team name and invited role.', 'Review and accept the invitation. If it expired or was revoked, ask the sender for a fresh link.'] };
-const guides = [...sections, invitation, recovery];
+// Shown while cricket is the only released sport: the guides above describe
+// court-sport screens and multi-sport setup that cricket members do not have.
+const cricketGuides: ManualSection[] = [
+  {
+    id: 'account', icon: 'account-circle-outline', title: 'Set up your player account',
+    summary: 'Keep your name, contact details and cricket profile up to date.', path: 'Your profile → Account & privacy',
+    steps: [
+      'Open Personal details to update your contact details, location and photo.',
+      'Open Edit identity to change your display name.',
+      'Choose Cricket playing details to set your role, batting hand and bowling style.',
+    ],
+  },
+  {
+    id: 'scoring', icon: 'scoreboard-outline', title: 'Score a live match',
+    summary: 'Set up both teams, record the toss, then score ball by ball.', path: 'Now → Score a match',
+    steps: [
+      'Choose Score a match and pick the two teams.',
+      'Choose the players for each side, then continue to the toss.',
+      'Record the toss, review the match and choose Start scoring. Use Save fixture instead if play begins later.',
+      'Record each ball as it happens. Use Undo to correct the most recent ball.',
+    ],
+  },
+  {
+    id: 'competition', icon: 'trophy-outline', title: 'Create a tournament',
+    summary: 'Set up the tournament, add teams and schedule matches.', path: 'Tournaments → Create tournament',
+    steps: [
+      'Open Tournaments and choose Create tournament.',
+      'Add the name, dates, format and tournament details, then create it.',
+      'Open the Teams tab to add teams and players.',
+      'Use Schedule on the Matches tab to plan fixtures, or Start a match to score one now.',
+      'Standings and Stats update as matches are completed.',
+    ],
+  },
+  {
+    id: 'watch', icon: 'access-point', title: 'Watch live and upcoming cricket',
+    summary: 'Find public matches and follow tournaments.', path: 'SportStage → Now / Explore',
+    steps: [
+      'Open Now or Explore to find public live matches.',
+      'Select a match to see the score and match details.',
+      'Follow a tournament to keep up with its matches.',
+    ],
+  },
+  {
+    id: 'help', icon: 'lifebuoy', title: 'Fix common problems safely',
+    summary: 'What to check when scoring or a live score needs attention.', path: 'Account & privacy → Account data',
+    steps: allSportsGuides.find(guide => guide.id === 'help')!.steps
+      .filter(step => /^(Offline issue|Cricket scoring|Clear device data)/.test(step)),
+  },
+];
+const guides = [...(NON_CRICKET_SPORTS_ENABLED ? allSportsGuides : cricketGuides), invitation, recovery];
 
 export default function SportStageManualScreen() {
   const router = useRouter();
@@ -136,11 +187,11 @@ export default function SportStageManualScreen() {
   const visible = useMemo(() => guides.filter(guide => [guide.title, guide.summary, ...guide.steps].some(value => value.toLowerCase().includes(query.trim().toLowerCase()))), [query]);
   const open = (id: string) => router.push({ pathname: '/manual', params: { task: id } });
   if (selected) return <StagePage focused title={selected.id === 'scoring' ? 'Score a match' : selected.title} eyebrow="HELP" onBack={() => router.replace('/manual')} footer={['scoring', 'match'].includes(selected.id) ? <StageButton primary title="Start a match" onPress={() => router.push('/start-match')} /> : undefined}>
-    <StageIntro eyebrow={selected.id === 'scoring' ? 'HOW TO SCORE' : 'NEXT STEPS'} title={selected.id === 'scoring' ? 'From setup to the first rally.' : selected.title} description={selected.summary} />
+    <StageIntro eyebrow={selected.id === 'scoring' ? 'HOW TO SCORE' : 'NEXT STEPS'} title={selected.id === 'scoring' ? NON_CRICKET_SPORTS_ENABLED ? 'From setup to the first rally.' : 'From setup to the first ball.' : selected.title} description={selected.summary} />
     <StageText variant="small" muted>{selected.path}</StageText>
     {selected.steps.map((step, index) => <View key={step} style={{ flexDirection: 'row', gap: 12, alignItems: 'flex-start' }}><StageText variant="eyebrow" style={{ color: colors.accent, width: 22 }}>{index + 1}</StageText><StageText style={{ flex: 1 }}>{step}</StageText></View>)}
     {selected.note ? <StageNotice>{selected.note}</StageNotice> : null}
-    {selected.id === 'scoring' ? <StageNotice>Cricket uses its own Numbers / Gestures scoring pad and ball-by-ball rules.</StageNotice> : null}
+    {NON_CRICKET_SPORTS_ENABLED && selected.id === 'scoring' ? <StageNotice>Cricket uses its own Numbers / Gestures scoring pad and ball-by-ball rules.</StageNotice> : null}
     {selected.id === 'recovery' ? <StageButton title="Open account security" onPress={() => router.push('/account')} /> : null}
     <StageButton title="Browse help topics" onPress={() => router.replace('/manual')} />
   </StagePage>;
@@ -148,7 +199,7 @@ export default function SportStageManualScreen() {
     <StageIntro eyebrow="A LITTLE GUIDANCE" title="What are you trying to do?" description="Choose a task to see the next steps." />
     <StageField label="Search help" value={query} onChangeText={setQuery} placeholder="Scoring, teams, competitions..." />
     <StageButton title="Contact SportStage" onPress={() => router.push('/support')} />
-    {!query.trim() ? <StageList><StageRow title="Score a match" detail="Choose sport, setup, score" symbol="↗" onPress={() => open('scoring')} /><StageRow title="Join my team" detail="Invitations, rosters and eligibility" symbol="+" onPress={() => open('join-team')} /><StageRow title="Run a competition" detail="Entries, schedule and officials" symbol="◇" onPress={() => open('competition')} /><StageRow title="Recover my account" detail="Get a fresh password reset link" symbol="↻" onPress={() => open('recovery')} /></StageList> : null}
+    {!query.trim() ? <StageList><StageRow title="Score a match" detail={NON_CRICKET_SPORTS_ENABLED ? 'Choose sport, setup, score' : 'Teams, toss, ball by ball'} symbol="↗" onPress={() => open('scoring')} /><StageRow title="Join my team" detail="Invitations, rosters and eligibility" symbol="+" onPress={() => open('join-team')} /><StageRow title="Run a competition" detail={NON_CRICKET_SPORTS_ENABLED ? 'Entries, schedule and officials' : 'Teams, schedule and standings'} symbol="◇" onPress={() => open('competition')} /><StageRow title="Recover my account" detail="Get a fresh password reset link" symbol="↻" onPress={() => open('recovery')} /></StageList> : null}
     <StageText variant="eyebrow" muted>{query.trim() ? 'SEARCH RESULTS' : 'MORE GUIDANCE'}</StageText>
     {visible.length ? <StageList>{visible.filter(guide => query.trim() || !['scoring','join-team','competition','recovery'].includes(guide.id)).map(guide => <StageRow key={guide.id} title={guide.title} detail={guide.summary} onPress={() => open(guide.id)} />)}</StageList> : <StageNotice>No guide found. Try scoring, teams or competitions.</StageNotice>}
   </StagePage>;

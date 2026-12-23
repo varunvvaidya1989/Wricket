@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { StageButton, StageIntro, StageList, StageNotice, StagePage, StageRow, StageText, stageColors as colors } from '@/components/sports/platform/StageUI';
 import { connectedStageSports, exploreCategory, filterExplore, sportEntry, sportLetters, stageSports, type ExploreCategory, type ExploreItem } from '@/lib/sports/platform/connectedExperience';
+import { NON_CRICKET_SPORTS_ENABLED } from '@/lib/sports/platform/sportRelease';
 import { discoveryExploreItems, loadExploreDirectory, loadExploreGuestTournaments } from '@/lib/sports/platform/exploreData';
 import { useStageDiscovery } from '@/hooks/useStageDiscovery';
 
@@ -35,10 +36,11 @@ export default function Explore() {
   }, [accountId, auth.loading, directorySportKey, query, revision]);
   const currentDirectory = directory.accountId === accountId && directory.query === query ? directory.items : [];
   const items = filterExplore([...discoveryExploreItems(discovery.page.items, discovery.upcoming), ...currentDirectory], query, category);
+  const searchLabel = NON_CRICKET_SPORTS_ENABLED ? 'Search all sports' : 'Search cricket';
   const retry = () => { discovery.reload(); setRevision(value => value + 1); };
   return <StagePage>
     <StageIntro eyebrow="DISCOVER" title="Find your next game." description="Search by player, team or competition." />
-    <View style={{ gap: 8 }}><StageText>Search all sports</StageText><TextInput accessibilityLabel="Search all sports" value={query} onChangeText={q => router.setParams({ q })} maxLength={120} placeholder="Player, team or competition" placeholderTextColor={colors.textDim} autoCapitalize="none" autoCorrect={false} returnKeyType="search" style={styles.input} /></View>
+    <View style={{ gap: 8 }}><StageText>{searchLabel}</StageText><TextInput accessibilityLabel={searchLabel} value={query} onChangeText={q => router.setParams({ q })} maxLength={120} placeholder="Player, team or competition" placeholderTextColor={colors.textDim} autoCapitalize="none" autoCorrect={false} returnKeyType="search" style={styles.input} /></View>
     <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Explore results filter">{(['All', 'Matches', 'Teams', 'Competitions'] as ExploreCategory[]).map(value => <Pressable key={value} accessibilityRole="radio" aria-checked={category === value} accessibilityState={{ checked: category === value }} onPress={() => router.setParams({ category: value })} style={[styles.chip, category === value && styles.selected]}><StageText variant="small" style={{ color: category === value ? colors.accent : colors.textMuted }}>{value}</StageText></Pressable>)}</View>
     <StageText variant="eyebrow" muted>{query.trim() ? 'SEARCH RESULTS' : 'AROUND YOUR GAME'}</StageText>
     {discovery.loading || searching ? <StageNotice>Finding games…</StageNotice> : null}
@@ -47,7 +49,7 @@ export default function Explore() {
       : !searching && !discovery.loading && !discovery.error && !directory.partial ? <StageNotice>{auth.session ? 'No matching results here yet. Try another name or choose All.' : 'No matching public games here yet. Sign in to search the player and team directory.'}</StageNotice> : null}
     {discovery.page.hasMore ? <StageButton title={discovery.loadingMore ? 'Loading more…' : 'Load more live matches'} onPress={() => { void discovery.loadMore(); }} /> : null}
     {!auth.session ? <StageButton title="Sign in to explore players and teams" onPress={() => router.push({ pathname: '/auth', params: { returnTo: '/explore' } })} /> : null}
-    {category === 'Teams' ? <>
+    {NON_CRICKET_SPORTS_ENABLED && category === 'Teams' ? <>
       <StageText variant="eyebrow" muted>CLUBS AND TEAMS BY SPORT</StageText>
       <StageList>{stageSports.filter(sport => sport.code !== 'CRICKET').map(sport => <StageRow key={sport.code} title={sport.name} detail="Browse clubs and teams in this sport" symbol={sportLetters[sport.code]} onPress={() => {
         const route = sportEntry(sport.code, Boolean(auth.session), auth.profile?.connectedSports ?? []);

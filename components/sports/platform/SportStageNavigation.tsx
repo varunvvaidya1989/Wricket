@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useAuth } from '@/components/providers/AuthProvider';
 import { SPORT_CONFIGS, SPORT_PRESENTATION, type ScoringSportId } from '@/lib/sports/scoring';
+import { NON_CRICKET_SPORTS_ENABLED } from '@/lib/sports/platform/sportRelease';
 import { StageText, stageColors as colors } from './StageUI';
 
 export function SportStageNavigation({ sportId }: { sportId?: ScoringSportId }) {
@@ -13,14 +14,14 @@ export function SportStageNavigation({ sportId }: { sportId?: ScoringSportId }) 
   const pathname = usePathname();
   const auth = useAuth();
   const sport = sportId ? SPORT_PRESENTATION[sportId] : undefined;
-  const tabs = sport ? [{ label: 'Now', route: `/${sport.routeSegment}` }, { label: 'My game', route: `/${sport.routeSegment}/my-sport` }, { label: 'Stats', route: `/${sport.routeSegment}/stats` }, { label: 'Explore', route: `/${sport.routeSegment}/search` }] : [{ label: 'Now', route: '/live' }, { label: 'My sports', route: '/apps' }, { label: 'Explore', route: '/explore' }];
+  const tabs = sport ? [{ label: 'Now', route: `/${sport.routeSegment}` }, { label: 'My game', route: `/${sport.routeSegment}/my-sport` }, { label: 'Stats', route: `/${sport.routeSegment}/stats` }, { label: 'Explore', route: `/${sport.routeSegment}/search` }] : [{ label: 'Now', route: '/live' }, { label: NON_CRICKET_SPORTS_ENABLED ? 'My sports' : 'My game', route: '/apps' }, { label: 'Explore', route: '/explore' }];
   const openPrivate = (route: string) => auth.session ? router.push(route as Href) : router.push({ pathname: '/auth', params: { returnTo: route } });
   return <SafeAreaView role="navigation" accessibilityLabel={sportId ? `${SPORT_CONFIGS[sportId].name} navigation` : 'SportStage navigation'} edges={['top']} style={styles.safe}>
     <View style={styles.header}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Switch sport" onPress={() => router.push(sport ? { pathname: '/switch-sport', params: { current: sport.catalogCode } } : '/switch-sport')} style={styles.context}>
+      {NON_CRICKET_SPORTS_ENABLED ? <Pressable accessibilityRole="button" accessibilityLabel="Switch sport" onPress={() => router.push(sport ? { pathname: '/switch-sport', params: { current: sport.catalogCode } } : '/switch-sport')} style={styles.context}>
         <StageText variant="eyebrow" muted style={styles.contextLabel}>SPORTSTAGE / {sport ? 'YOUR SPORT' : 'ALL YOUR SPORTS'}</StageText>
         <View style={styles.name}><StageText variant="heading">{sportId ? SPORT_CONFIGS[sportId].name : 'SportStage'}</StageText><MaterialCommunityIcons name="chevron-down" size={20} color={colors.accent} /></View>
-      </Pressable>
+      </Pressable> : <View style={styles.context}><StageText variant="heading">SportStage</StageText></View>}
       <Pressable accessibilityRole="button" accessibilityLabel="Notifications" onPress={() => openPrivate('/notifications')} style={styles.icon}>
         <MaterialCommunityIcons name="bell-outline" size={21} color={colors.text} />
       </Pressable>

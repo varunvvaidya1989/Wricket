@@ -1,6 +1,14 @@
 # Non-Cricket Sports Implementation Roadmap
 
-Last updated: 2026-10-12
+Last updated: 2026-12-23
+
+## Release status: hidden
+
+Since 2026-12-23 every non-cricket sport is hidden from released builds while
+the product is finished. `EXPO_PUBLIC_ENABLE_NON_CRICKET_SPORTS` controls it at
+build time and is off unless exactly `true`. EAS `production` and `preview` set
+it to `false`; `development`, `streaming` and `e2e` keep it on. Server data and
+members' saved sports are kept while hidden.
 
 ## Subsequent UX rollout
 
@@ -482,6 +490,24 @@ and motion checks are tracked separately in `racquet-player-analytics.md`.
   Final playback lifecycle/filter changes also passed focused lint and types.
 - Deferred: device interaction verification, all-time history beyond the latest
   100 accessible matches, sensor/video shot tracking and shot-attempt conversion.
+
+### 2026-12-23 — Non-cricket sports hidden behind the release toggle
+
+- Commit: `Hide non-cricket sports behind the release toggle`.
+- Migrations: none.
+- Outcome: the existing flag now fails closed, and covers sport routes, direct
+  and return links, watch pages, notifications, live and upcoming feeds, sport
+  pickers, help guides and multi-sport wording.
+- Review corrections: saving a profile while sports are hidden would have
+  removed the member's hidden sports and archived those player profiles, so
+  they are now sent back unchanged. A hidden primary sport no longer sends a
+  member who also has cricket back through setup.
+- Validation: lint, 212 test files / 1578 tests, environment and architecture
+  checks, and web exports with the flag off and on. Browser checks of both
+  exports used mocked server responses. `npm run typecheck` reports only the
+  `RootAccessGate.tsx` route-segment errors that a fresh checkout already had.
+- Deferred: making the non-cricket product release-ready; marketing pages under
+  `website/` still describe all sports.
 
 ## Phase completion update template
 

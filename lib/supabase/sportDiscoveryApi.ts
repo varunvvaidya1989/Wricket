@@ -1,4 +1,4 @@
-import { isSportReleased } from '@/lib/sports/platform/sportRelease';
+import { isSportReleased, NON_CRICKET_SPORTS_ENABLED } from '@/lib/sports/platform/sportRelease';
 import { selectFollowedUpcoming } from '@/lib/sports/platform/followedUpcoming';
 
 import { getSupabaseClient } from './client';
@@ -94,6 +94,15 @@ export const sportDiscoveryApi = {
     return page.items;
   },
   async discoverPage(cursor?: SportLiveCursor, limit = 8): Promise<SportLivePage> {
+    let page = await this.discoverRawPage(cursor, limit);
+    // The server pages across every sport. Look past pages holding only hidden
+    // sports so they cannot make the released sports look empty.
+    for (let extra = 0; !NON_CRICKET_SPORTS_ENABLED && !page.items.length && page.hasMore && extra < 4; extra += 1) {
+      page = await this.discoverRawPage(page.nextCursor, 49);
+    }
+    return page;
+  },
+  async discoverRawPage(cursor?: SportLiveCursor, limit = 8): Promise<SportLivePage> {
     const requestedLimit = Math.min(Math.max(limit, 1), 49);
     const { data, error } = await getSupabaseClient().rpc('discover_sportstage_live', {
       p_limit: requestedLimit + 1,
@@ -177,7 +186,7 @@ export const sportDiscoveryApi = {
   async upcoming(limit = 30, sportCode?: string): Promise<SportUpcomingSnapshot[]> {
     const { data, error } = await getSupabaseClient().rpc('discover_sportstage_upcoming', {
       p_limit: limit,
-      p_sport_code: sportCode ?? null,
+      p_sport_code: sportCode ?? (NON_CRICKET_SPORTS_ENABLED ? null : 'CRICKET'),
     });
     if (error) throw error;
     return (data ?? [])

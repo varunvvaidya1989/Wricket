@@ -25,7 +25,7 @@ export function SportStageSignOutActions() {
   return <View style={styles.root}>
     <View style={styles.heading}><MaterialCommunityIcons name="logout-variant" size={19} color={colors.textMuted} /><View style={styles.copy}><Text variant="overline" tone="muted">SPORTSTAGE SESSION</Text><Text variant="caption" tone="dim">One account across every SportStage sport app.</Text></View></View>
     <Button title="Sign out of SportStage" variant="secondary" onPress={() => void signOut()} loading={signingOut} fullWidth />
-    <Text variant="caption" tone="dim" style={styles.detail}>Signs out every SportStage sport app on this device. Other devices stay signed in.</Text>
+    <Text variant="caption" tone="dim" style={styles.detail}>Signs out of SportStage on this device. Other devices stay signed in.</Text>
   </View>;
 }
 

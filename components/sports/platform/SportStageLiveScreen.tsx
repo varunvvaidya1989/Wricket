@@ -18,6 +18,7 @@ import { resolveMatchFeedAccess } from '@/lib/sports/platform/matchFeedAccess';
 import { useLiveVideoMatchIds } from '@/lib/streaming/useMatchStream';
 import { appendLiveSnapshots } from '@/lib/sports/platform/livePagination';
 import { RELEASED_SPORTSTAGE_SPORTS, sportStageContent } from '@/lib/sports/platform/sportLiveContent';
+import { NON_CRICKET_SPORTS_ENABLED } from '@/lib/sports/platform/sportRelease';
 import {
   sportDiscoveryApi,
   type CricketTournamentInsight,
@@ -180,7 +181,7 @@ export function SportStageLiveScreen({ following = false }: { following?: boolea
     <Screen scroll padded={false}>
       <LandingHeader
         authenticated={isAuthenticated}
-        title={following ? 'Following live' : isAuthenticated ? `Good ${timeOfDay()}, ${firstName}` : 'Live across every sport'}
+        title={following ? 'Following live' : isAuthenticated ? `Good ${timeOfDay()}, ${firstName}` : NON_CRICKET_SPORTS_ENABLED ? 'Live across every sport' : 'Live cricket'}
         back={following}
         onBack={() => router.back()}
         onSignIn={() => router.push('/auth')}
@@ -196,14 +197,14 @@ export function SportStageLiveScreen({ following = false }: { following?: boolea
         </Pressable>
       ) : null}
 
-      <View style={styles.stripBlock}>
+      {NON_CRICKET_SPORTS_ENABLED ? <View style={styles.stripBlock}>
         <SectionHeading label="EXPLORE LIVE SCORES" />
         <SportStrip counts={liveCounts} selected={selectedSport} onSelect={selectSport} />
-      </View>
+      </View> : null}
 
       {isAuthenticated ? (
         <View style={styles.sectionBlock}>
-          <SectionHeading label="YOUR SPORTS" />
+          <SectionHeading label={NON_CRICKET_SPORTS_ENABLED ? 'YOUR SPORTS' : 'YOUR CRICKET'} />
           {loading && !followedItems.length && !followedUpcomingItems.length && !cricketTournamentInsights.length ? <LoadingLine /> : filteredFollowed.length || filteredFollowedUpcoming.length || visibleCricketInsights.length ? (<>
             {filteredFollowed.length ? <LiveMatchRail items={filteredFollowed} authenticated videoFor={videoFor} onWatch={openWatch} onOpen={openDetails} onOpenCompetition={snapshot => snapshot.competitionId ? openCompetition(snapshot.sportCode, snapshot.competitionId) : undefined} keyPrefix="followed" /> : null}
             {filteredFollowedUpcoming.length ? <View style={styles.followedUpcoming}>
@@ -283,8 +284,8 @@ function GuestHero({ authenticated, onSignIn }: { authenticated: boolean; onSign
     <View style={styles.hero}>
       <View pointerEvents="none" style={styles.heroGlow} />
       <Text variant="overline" tone="accent">PLAY. SCORE. FOLLOW.</Text>
-      <Text style={styles.heroTitle}>{authenticated ? 'Ready for your next match?' : 'Every sport, One Stage'}</Text>
-      <Text style={styles.heroCopy}>From the first serve to the final run. Score your game and follow the action, all in one place.</Text>
+      <Text style={styles.heroTitle}>{authenticated ? 'Ready for your next match?' : NON_CRICKET_SPORTS_ENABLED ? 'Every sport, One Stage' : 'Your game, one stage'}</Text>
+      <Text style={styles.heroCopy}>{NON_CRICKET_SPORTS_ENABLED ? 'From the first serve to the final run. ' : ''}Score your game and follow the action, all in one place.</Text>
       <View style={styles.heroActions}><MatchLauncher />{!authenticated ? <Pressable accessibilityRole="button" onPress={onSignIn} style={styles.followLink}><Text tone="muted">Sign in to follow every match.</Text><MaterialCommunityIcons name="arrow-top-right" size={18} color={colors.textMuted} /></Pressable> : null}</View>
     </View>
   );
@@ -468,7 +469,7 @@ function LoadingLine() {
 }
 
 function LoadingNetwork() {
-  return <SportStageLoader variant="section" message="Loading the live stage" detail="Scanning every sport for matches in play" />;
+  return <SportStageLoader variant="section" message="Loading the live stage" detail="Looking for matches in play" />;
 }
 
 function LoadingPageLabel() {
