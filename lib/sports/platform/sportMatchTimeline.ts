@@ -81,23 +81,31 @@ export function buildSportMatchTimeline(
       score,
       elapsedMs,
     };
+    const winner = event.payload.winner_side;
+    const winnerName = winner === 0 || winner === 1 ? sideNames[winner] : undefined;
+    const otherName = winner === 0 || winner === 1 ? sideNames[winner === 0 ? 1 : 0] : undefined;
     if (event.kind === 'COMPLETED') {
-      const winner = event.payload.winner_side;
-      const winnerName = winner === 0 || winner === 1 ? sideNames[winner] : undefined;
       return {
         event,
         marker: '✓',
         title: 'Match completed',
-        description: `${winnerName ? `${winnerName} won` : 'Final result confirmed'} · Final score ${score}`,
+        description: event.payload.outcome === 'AWARDED' && winnerName
+          ? `Awarded to ${winnerName} by the organiser · Score ${score}`
+          : `${winnerName ? `${winnerName} won` : 'Final result confirmed'} · Final score ${score}`,
         score,
         elapsedMs,
       };
     }
+    const reopened = event.kind === 'CORRECTION' && event.payload.action === 'REOPENED';
     return {
       event,
-      marker: '•',
-      title: friendlyKind(event.kind),
-      description: `Match updated · Score ${score}`,
+      marker: event.kind === 'RETIREMENT' || event.kind === 'WALKOVER' ? '✓' : reopened ? '↶' : '•',
+      title: reopened ? 'Match reopened' : friendlyKind(event.kind),
+      description: event.kind === 'RETIREMENT' && winnerName ? `${otherName} retired · ${winnerName} won · Score ${score}`
+        : event.kind === 'WALKOVER' && winnerName ? `${otherName} did not play · ${winnerName} won`
+          : reopened ? `The earlier result was removed · Score ${score}`
+            : event.kind === 'ABANDONED' ? `Stopped without a winner · Score ${score}`
+              : `Match updated · Score ${score}`,
       score,
       elapsedMs,
     };

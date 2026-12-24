@@ -19,7 +19,7 @@ export const sportResultsApi = {
   async listStandings(competitionId: string): Promise<SportStanding[]> {
     const { data, error } = await getSupabaseClient().from('sport_competition_standings')
       .select('entry_id, rank, played, won, drawn, lost, points, rubbers_won, rubbers_lost')
-      .eq('competition_id', competitionId).order('rank');
+      .eq('competition_id', competitionId).order('rank').order('entry_id');
     if (error) throw error;
     return (data ?? []).map(row => ({ entryId: String(row.entry_id), rank: Number(row.rank),
       played: Number(row.played), won: Number(row.won), drawn: Number(row.drawn),
@@ -28,7 +28,7 @@ export const sportResultsApi = {
   },
   async listCompetitionPlayerStatistics(competitionId: string): Promise<CompetitionPlayerStatistic[]> {
     const { data, error } = await getSupabaseClient().from('sport_player_statistics')
-      .select('sport_profile_id, display_name_snapshot, matches_played, wins, losses')
+      .select('sport_profile_id, match_format, display_name_snapshot, matches_played, wins, losses')
       .eq('competition_id', competitionId);
     if (error) throw error;
     const aggregated = new Map<string, CompetitionPlayerStatistic>();
@@ -37,9 +37,11 @@ export const sportResultsApi = {
       const current = aggregated.get(id) ?? {
         sportProfileId: id, displayName: String(row.display_name_snapshot), matchesPlayed: 0, wins: 0, losses: 0,
       };
-      current.matchesPlayed += Number(row.matches_played);
-      current.wins += Number(row.wins);
-      current.losses += Number(row.losses);
+      // Rows are per opponent, so a doubles match appears twice, once for each.
+      const share = row.match_format === 'SINGLES' ? 1 : 0.5;
+      current.matchesPlayed += Number(row.matches_played) * share;
+      current.wins += Number(row.wins) * share;
+      current.losses += Number(row.losses) * share;
       aggregated.set(id, current);
     }
     return [...aggregated.values()].sort((a, b) => b.wins - a.wins || b.matchesPlayed - a.matchesPlayed || a.displayName.localeCompare(b.displayName));
@@ -50,6 +52,21 @@ export const sportResultsApi = {
     if (standings.error) throw standings.error;
     const statistics = await client.rpc('rebuild_sport_player_statistics', { p_competition_id: competitionId });
     if (statistics.error) throw statistics.error;
+  },
+  /** Awards a league match, one match of a tie, or (no `fixtureMatchId`) a whole unplayed tie. */
+  async award(input: { fixtureId: string; fixtureMatchId?: string; winnerEntryId: string; reason: string }): Promise<void> {
+    const { error } = await getSupabaseClient().rpc('award_sport_fixture', {
+      p_fixture_id: input.fixtureId, p_fixture_match_id: input.fixtureMatchId ?? null,
+      p_winner_entry_id: input.winnerEntryId, p_reason: input.reason.trim(),
+    });
+    if (error) throw error;
+  },
+  /** Removes a result. A scored match goes back in play with its score intact. */
+  async clear(input: { fixtureId: string; fixtureMatchId?: string; reason: string }): Promise<void> {
+    const { error } = await getSupabaseClient().rpc('clear_sport_fixture_result', {
+      p_fixture_id: input.fixtureId, p_fixture_match_id: input.fixtureMatchId ?? null, p_reason: input.reason.trim(),
+    });
+    if (error) throw error;
   },
   async correct(scoringMatchId: string, winnerEntryId: string, reason: string): Promise<void> {
     const { error } = await getSupabaseClient().rpc('correct_sport_scoring_result', {

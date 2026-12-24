@@ -20,36 +20,40 @@ export function RacketScoringPage({ title, context, children }: { title: string;
   </SafeAreaView>;
 }
 
-export function RacketScoringBoard({ config, state, events, initialServer, sideNames, sidePlayers, onPoint, disabled = false }: {
+export function RacketScoringBoard({ config, state, events, initialServer, sideNames, sidePlayers, onPoint, disabled = false, ended }: {
   config: SportConfig; state: MatchState; events: readonly PointEvent[]; initialServer: Side;
   sideNames: readonly [string, string]; sidePlayers: readonly [readonly string[], readonly string[]];
   onPoint?: (side: Side) => void; disabled?: boolean;
+  /** Set when the match was closed, even if its score is unfinished (retired, walkover, abandoned). */
+  ended?: { winner?: Side };
 }) {
+  const over = state.isComplete || ended !== undefined;
+  const winner = ended ? ended.winner : state.winner;
   const presentation = useMemo(() => buildRacketScorePresentation(config, state, events, initialServer), [config, events, initialServer, state]);
   const [round, setRound] = useState<number>();
   const { height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const cardHeight = Math.max(206, Math.min(270, (height - insets.top - insets.bottom - 244) / 2));
-  const order = state.isComplete ? [0, 1] as const : [state.serve.servingSide, state.serve.servingSide === 0 ? 1 : 0] as const;
+  const order = over ? [0, 1] as const : [state.serve.servingSide, state.serve.servingSide === 0 ? 1 : 0] as const;
   const inspected = round === undefined ? undefined : presentation.rounds[round];
   return <>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.rounds}>
-      {presentation.rounds.map(item => <Pressable key={item.index} accessibilityRole="button" accessibilityLabel={`${presentation.level} ${item.index + 1}${item.current ? ', live' : item.complete ? ', final' : ', upcoming'}`} accessibilityState={{ disabled: !item.available }} disabled={!item.available} onPress={() => setRound(item.index)} style={[styles.round, item.current && styles.currentRound, !item.available && styles.futureRound]}>
-        <StageText variant="eyebrow" style={[styles.roundLabel, item.current && { color: design.accent }]}>{item.label}{item.current ? ' LIVE' : ''}</StageText>{item.score || item.current ? <StageText variant="rowTitle" style={styles.roundScore}>{(item.score ?? [0, 0]).join('–')}</StageText> : null}
+      {presentation.rounds.map(item => <Pressable key={item.index} accessibilityRole="button" accessibilityLabel={`${presentation.level} ${item.index + 1}${item.current && !over ? ', live' : item.complete ? ', final' : ', upcoming'}`} accessibilityState={{ disabled: !item.available }} disabled={!item.available} onPress={() => setRound(item.index)} style={[styles.round, item.current && !over && styles.currentRound, !item.available && styles.futureRound]}>
+        <StageText variant="eyebrow" style={[styles.roundLabel, item.current && !over && { color: design.accent }]}>{item.label}{item.current && !over ? ' LIVE' : ''}</StageText>{item.score || item.current ? <StageText variant="rowTitle" style={styles.roundScore}>{(item.score ?? [0, 0]).join('–')}</StageText> : null}
       </Pressable>)}
     </ScrollView>
     {order.map(side => {
       const value = presentation.sides[side];
       const doubles = sidePlayers[side].length > 1;
       const contents = <>
-        <View style={styles.cardHeader}><SideAvatar doubles={doubles} serving={value.serving && !state.isComplete} /><View style={styles.copy}><StageText variant="rowTitle" style={styles.name}>{sideNames[side]}</StageText>{doubles ? <StageText variant="small" style={styles.players}>{sideNames[side] === sidePlayers[side].join(' / ') ? `Doubles · Side ${side === 0 ? 'A' : 'B'}` : sidePlayers[side].join(' · ')}</StageText> : null}</View><View style={[styles.badge, value.serving && !state.isComplete && styles.servingBadge]}><StageText variant="eyebrow" style={[styles.badgeText, value.serving && !state.isComplete && { color: design.bg }]}>{state.isComplete ? state.winner === side ? 'WINNER' : 'FINAL' : value.serving ? `● SERVING${value.service ? ` · ${value.service}` : ''}` : 'RECEIVING'}</StageText></View></View>
+        <View style={styles.cardHeader}><SideAvatar doubles={doubles} serving={value.serving && !over} /><View style={styles.copy}><StageText variant="rowTitle" style={styles.name}>{sideNames[side]}</StageText>{doubles ? <StageText variant="small" style={styles.players}>{sideNames[side] === sidePlayers[side].join(' / ') ? `Doubles · Side ${side === 0 ? 'A' : 'B'}` : sidePlayers[side].join(' · ')}</StageText> : null}</View><View style={[styles.badge, value.serving && !over && styles.servingBadge]}><StageText variant="eyebrow" style={[styles.badgeText, value.serving && !over && { color: design.bg }]}>{over ? winner === side ? 'WINNER' : 'FINAL' : value.serving ? `● SERVING${value.service ? ` · ${value.service}` : ''}` : 'RECEIVING'}</StageText></View></View>
         <StageText accessibilityLabel={`${sideNames[side]} score ${value.score}`} style={styles.score}>{value.score}</StageText>
-        <View style={styles.cardFooter}><StageText variant="eyebrow" style={styles.summary}>{value.summary}</StageText><StageText variant="small" style={[styles.hint, value.serving && { color: design.accent }]}>{onPoint && !state.isComplete ? disabled ? 'Saving rally…' : value.hint : value.hint === 'MATCH WINNER' ? 'MATCH WINNER' : state.isComplete ? 'FINAL' : 'Spectator view'}</StageText></View>
+        <View style={styles.cardFooter}><StageText variant="eyebrow" style={styles.summary}>{value.summary}</StageText><StageText variant="small" style={[styles.hint, value.serving && !over && { color: design.accent }]}>{onPoint && !over ? disabled ? 'Saving rally…' : value.hint : over ? winner === side ? 'MATCH WINNER' : 'FINAL' : 'Spectator view'}</StageText></View>
       </>;
-      const cardStyle = [styles.card, { minHeight: cardHeight }, value.serving && !state.isComplete && styles.servingCard];
-      return onPoint && !state.isComplete ? <Pressable key={side} accessibilityRole="button" accessibilityLabel={`Rally won by ${sideNames[side]}`} accessibilityState={{ disabled, busy: disabled }} disabled={disabled} onPress={() => { void Haptics.selectionAsync().catch(() => undefined); onPoint(side); }} style={({ pressed }) => [...cardStyle, pressed && { opacity: 0.8 }]}>{contents}</Pressable> : <View key={side} style={cardStyle}>{contents}</View>;
+      const cardStyle = [styles.card, { minHeight: cardHeight }, value.serving && !over && styles.servingCard];
+      return onPoint && !over ? <Pressable key={side} accessibilityRole="button" accessibilityLabel={`Rally won by ${sideNames[side]}`} accessibilityState={{ disabled, busy: disabled }} disabled={disabled} onPress={() => { void Haptics.selectionAsync().catch(() => undefined); onPoint(side); }} style={({ pressed }) => [...cardStyle, pressed && { opacity: 0.8 }]}>{contents}</Pressable> : <View key={side} style={cardStyle}>{contents}</View>;
     })}
-    <Modal accessibilityLabel={`${presentation.level} ${(round ?? 0) + 1} details`} visible={inspected !== undefined} transparent animationType="fade" onRequestClose={() => setRound(undefined)}><View style={styles.overlay}><View style={styles.dialog}><StageText variant="heading">{presentation.level === 'set' ? 'Set' : 'Game'} {(round ?? 0) + 1} · {inspected?.complete ? 'Final' : 'Live'}</StageText><StageText>{sideNames[0]} · {inspected?.score?.[0] ?? 0}</StageText><StageText>{sideNames[1]} · {inspected?.score?.[1] ?? 0}</StageText><ScoringAction title="Back to scoring" onPress={() => setRound(undefined)} /></View></View></Modal>
+    <Modal accessibilityLabel={`${presentation.level} ${(round ?? 0) + 1} details`} visible={inspected !== undefined} transparent animationType="fade" onRequestClose={() => setRound(undefined)}><View style={styles.overlay}><View style={styles.dialog}><StageText variant="heading">{presentation.level === 'set' ? 'Set' : 'Game'} {(round ?? 0) + 1} · {inspected?.complete || over ? 'Final' : 'Live'}</StageText><StageText>{sideNames[0]} · {inspected?.score?.[0] ?? 0}</StageText><StageText>{sideNames[1]} · {inspected?.score?.[1] ?? 0}</StageText><ScoringAction title="Back to scoring" onPress={() => setRound(undefined)} /></View></View></Modal>
   </>;
 }
 

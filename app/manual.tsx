@@ -108,7 +108,10 @@ const allSportsGuides: ManualSection[] = [
       'League standings use the published win, draw, loss, and walkover point values.',
       'Tournament and league pages show match totals, entrants, venues, organizer details, and player statistics.',
       'Open a player profile to see their cross-sport identity and available career summaries.',
-      'Competition managers can rebuild standings if an amended result needs to be reflected.',
+      'The table and player statistics update after every result. Entrants who cannot be separated share a place.',
+      'If a side cannot continue, open Match controls on the scoring screen and choose who stopped. The other side wins.',
+      'If a side never turns up, organisers can award a walkover from Manage fixture.',
+      'Made a mistake? Reopen the match from Match controls. The score is kept, so you can undo the last rally and carry on.',
     ],
   },
   {

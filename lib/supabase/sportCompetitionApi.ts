@@ -1,4 +1,5 @@
 import type { SportCompetitionLifecycle } from '@/lib/sports/platform/competitionLifecycle';
+import { outcomeValue, type SportRecordedResult } from '@/lib/sports/platform/matchResult';
 
 import { getSupabaseClient } from './client';
 import { normalizeCompetitionRpcMessage } from './competitionRpcMessages';
@@ -100,6 +101,9 @@ export interface CloudFixture {
   rowVersion: number;
   scoringMatchId?: string;
   scoringStatus?: string;
+  /** League fixtures: the saved result. Ties use `tie` and each match's result. */
+  result?: SportRecordedResult;
+  tie?: { status: CloudTeamTieState['status']; winnerEntryId?: string; outcome?: 'WALKOVER' };
   matches: CloudFixtureMatch[];
 }
 
@@ -111,6 +115,7 @@ export interface CloudFixtureMatch {
   label: string;
   scoringMatchId?: string;
   scoringStatus?: string;
+  result?: SportRecordedResult;
 }
 
 export type CloudFixtureMatchDraft = Pick<CloudFixtureMatch, 'format' | 'label'>;
@@ -227,7 +232,7 @@ export const sportCompetitionApi = {
 
   async get(competitionId: string): Promise<CloudCompetitionDetail> {
     const client = getSupabaseClient();
-    const [competitionResult, entriesResult, stagesResult, divisionsResult, venuesResult, fixturesResult, matchesResult, scoringResult, checkInsResult, pointsResult, officialsResult, lineupsResult, lineupPlayersResult, manageResult, ownerContactResult] = await Promise.all([
+    const [competitionResult, entriesResult, stagesResult, divisionsResult, venuesResult, fixturesResult, matchesResult, scoringResult, checkInsResult, pointsResult, officialsResult, lineupsResult, lineupPlayersResult, manageResult, fixtureResultsResult, rubberResultsResult, tieStatesResult, ownerContactResult] = await Promise.all([
       client.from('sport_competitions').select(competitionFields).eq('id', competitionId).single(),
       client.from('sport_competition_entries').select('id, competition_id, entry_kind, division_key, status, seed, snapshot, sport_tournament_squads(source_team_id, name_snapshot, logo_url_snapshot, sport_squad_members(sport_profile_id, display_name_snapshot, eligibility, status)), sport_league_players(sport_profile_id, display_name_snapshot)').eq('competition_id', competitionId).order('created_at'),
       client.from('sport_competition_stages').select('id, name, kind, display_order').eq('competition_id', competitionId).order('display_order'),
@@ -242,10 +247,13 @@ export const sportCompetitionApi = {
       client.from('sport_fixture_match_lineups').select('id, fixture_id, fixture_match_id, entry_id, status, version').eq('competition_id', competitionId),
       client.from('sport_fixture_match_lineup_players').select('lineup_id, sport_profile_id, display_order').order('display_order'),
       client.rpc('can_manage_sport_competition', { p_competition_id: competitionId }),
+      client.from('sport_fixture_results').select('fixture_id, winner_entry_id, outcome').eq('competition_id', competitionId),
+      client.from('sport_fixture_match_results').select('fixture_match_id, winner_entry_id, outcome').eq('competition_id', competitionId).eq('status', 'COMPLETED'),
+      client.from('sport_team_tie_states').select('fixture_id, status, winner_entry_id, outcome').eq('competition_id', competitionId),
       client.rpc('get_sport_competition_owner_contact', { p_competition_id: competitionId }),
     ]);
     if (competitionResult.error) throw competitionResult.error;
-    for (const result of [entriesResult, stagesResult, divisionsResult, venuesResult, fixturesResult, matchesResult, scoringResult, checkInsResult, pointsResult, officialsResult, lineupsResult, lineupPlayersResult, manageResult]) {
+    for (const result of [entriesResult, stagesResult, divisionsResult, venuesResult, fixturesResult, matchesResult, scoringResult, checkInsResult, pointsResult, officialsResult, lineupsResult, lineupPlayersResult, manageResult, fixtureResultsResult, rubberResultsResult, tieStatesResult]) {
       if (result.error) throw result.error;
     }
     if (!pointsResult.data) throw new Error('Competition points rules were not found.');
@@ -271,6 +279,11 @@ export const sportCompetitionApi = {
         row as Record<string, unknown>,
         (matchesResult.data ?? []).filter((match) => match.fixture_id === row.id),
         (scoringResult.data ?? []).filter((match) => match.fixture_id === row.id),
+        {
+          fixture: (fixtureResultsResult.data ?? []).find((result) => result.fixture_id === row.id),
+          rubbers: rubberResultsResult.data ?? [],
+          tie: (tieStatesResult.data ?? []).find((tie) => tie.fixture_id === row.id),
+        },
       )),
       checkIns: (checkInsResult.data ?? []).map((row) => ({
         id: String(row.id), fixtureId: String(row.fixture_id), entryId: String(row.entry_id),
@@ -723,6 +736,7 @@ function mapFixture(
   row: Record<string, unknown>,
   matches: Record<string, unknown>[],
   scoringMatches: Record<string, unknown>[],
+  results: { fixture?: Record<string, unknown>; rubbers: Record<string, unknown>[]; tie?: Record<string, unknown> },
 ): CloudFixture {
   const fixtureScoring = scoringMatches.find((match) => match.fixture_id === row.id && !match.fixture_match_id);
   return {
@@ -735,6 +749,12 @@ function mapFixture(
     status: String(row.status) as CloudFixture['status'],
     cancellationReason: optionalString(row.cancellation_reason), rowVersion: Number(row.row_version),
     scoringMatchId: optionalString(fixtureScoring?.id), scoringStatus: optionalString(fixtureScoring?.status),
+    result: mapResult(results.fixture),
+    tie: results.tie ? {
+      status: String(results.tie.status) as CloudTeamTieState['status'],
+      winnerEntryId: optionalString(results.tie.winner_entry_id),
+      outcome: results.tie.outcome === 'WALKOVER' ? 'WALKOVER' : undefined,
+    } : undefined,
     matches: matches.map((match) => ({
       ...(() => {
         const scoring = scoringMatches.find((candidate) => candidate.fixture_match_id === match.id);
@@ -743,8 +763,13 @@ function mapFixture(
       id: String(match.id), fixtureId: String(match.fixture_id),
       displayOrder: Number(match.display_order),
       format: String(match.match_format) as CloudFixtureMatch['format'], label: String(match.label),
+      result: mapResult(results.rubbers.find((result) => result.fixture_match_id === match.id)),
     })),
   };
+}
+
+function mapResult(row: Record<string, unknown> | undefined): SportRecordedResult | undefined {
+  return row ? { winnerEntryId: optionalString(row.winner_entry_id), outcome: outcomeValue(row.outcome) ?? 'SCORED' } : undefined;
 }
 
 function mapTeamTieState(row: Record<string, unknown>): CloudTeamTieState {

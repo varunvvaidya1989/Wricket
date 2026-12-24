@@ -16,6 +16,15 @@ function match(events: SportCloudScoringEvent[], overrides: Partial<SportCloudMa
 }
 
 describe('racquet player analytics', () => {
+  it('counts a retirement as a win or loss, and a walkover as neither', () => {
+    const retired = match([point(1, 0)], { status: 'COMPLETED', outcome: 'RETIREMENT', winnerSide: 1 });
+    const walkover = match([], { id: 'match-2', status: 'COMPLETED', outcome: 'WALKOVER', winnerSide: 1 });
+    const unknown = match([point(1, 0)], { id: 'match-3', status: 'COMPLETED' });
+    const stats = analyzePlayer('tennis', [retired, walkover, unknown], 'sam');
+    expect(stats).toMatchObject({ completed: 1, wins: 1 });
+    expect(stats.trend.map(item => item.result).sort()).toEqual(['Unverified', 'W', 'Walkover']);
+  });
+
   it('excludes undone points and assigns an error to the losing player', () => {
     const events = [point(1, 0, { point_type: 'ACE' }), point(2, 1, { point_type: 'DOUBLE_FAULT' }), {
       sequence: 3, kind: 'UNDO' as const, clientEventId: 'undo', reversesClientEventId: 'point-1', payload: {}, createdAt: '',

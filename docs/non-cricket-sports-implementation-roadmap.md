@@ -1,6 +1,6 @@
 # Non-Cricket Sports Implementation Roadmap
 
-Last updated: 2026-12-23
+Last updated: 2026-12-24
 
 ## Release status: hidden
 
@@ -42,8 +42,9 @@ commit, migrations, tests, and any deferred work.
 - A tournament is entered by team squads. A league is entered by individual
   players.
 - All current and future non-cricket sports support singles and doubles.
-- Tournament owners schedule every fixture manually. SportStage does not
-  automatically generate draws.
+- SportStage may generate a draw for the organiser, who can edit it before it is
+  published (approved 2026-12-24, replacing the earlier manual-only decision).
+  Until that ships, owners schedule every fixture manually.
 - Only a competition owner or an assigned match official can score a match.
 - Guests can view a limited public live snapshot without an account. Detailed
   scorecards, insights, follows, and cross-sport player statistics require a
@@ -312,7 +313,51 @@ Acceptance criteria:
   rollback procedure.
 - Release checklist passes on supported web and native targets.
 
+## Phase 9 — Competitions that can be finished
+
+Status: `IN PROGRESS`
+
+Scope: every match can reach a result, and the table follows it. Winning point
+and result saved together; recovery for matches already stuck; retirement,
+walkover, abandonment, resume and reopen; organiser awards for matches never
+played; automatic table and player statistics.
+
+Acceptance:
+
+- A lost connection on the winning point cannot leave a match without a result.
+- Every ending updates the table and player statistics without a manual step.
+- A mistaken result can be removed, and the table returns to what it was.
+- A tie counts as soon as a side has won the majority of its matches.
+- Walkovers earn the competition's walkover points.
+- The migration is applied to production before a build that uses it is released.
+
+## Phase 10 — Generated, editable draws
+
+Status: `PENDING`
+
+Scope: generate round-robin and knockout draws from approved entrants and seeds;
+organisers edit before publishing; winners progress to the next round.
+
 ## Implementation log
+
+### 2026-12-24: Phase 9, competitions that can be finished (code complete, not released)
+
+- Commit: `Make non-cricket competitions finishable`.
+- Migration: `20261224090000_finishable_sport_competitions.sql`. It backfills
+  winners and refreshes tables for existing results. Apply it **before** releasing
+  a client that contains this phase: the new screens read its columns.
+- Validation: 17 PGlite tests run the real migrations; unit tests cover results,
+  timeline and analytics; lint passes. The web build was driven in a browser
+  against the migrated schema: winning point, reopen, undo, saving a stuck match,
+  retirement, table, walkover, tie award, completion warning.
+- Known failures, both also on the previous commit: type errors in
+  `RootAccessGate.tsx` when Expo's generated route types are missing, and a
+  timeout in the 200-run spoiler-guard test under full-suite load (passes alone).
+- Review corrections: ended matches no longer show `LIVE` or `SERVING`; dialogs
+  keep their content while closing; decided fixtures no longer offer check-in;
+  doubles head-to-head points are no longer counted twice.
+- Not verified: the production database, and native iOS and Android builds.
+- Deferred: draws (Phase 10); head-to-head tie-breaks; result notifications.
 
 ### 2026-08-17 — Phase 1 completed
 

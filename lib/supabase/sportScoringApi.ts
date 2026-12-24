@@ -1,5 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+import { outcomeValue, type SportResultOutcome } from '@/lib/sports/platform/matchResult';
+
 import { getSupabaseClient } from './client';
 import { readIdChunks, readPages } from './readPages';
 
@@ -35,6 +37,8 @@ export interface SportCloudMatchFeed {
   participantB: string;
   matchFormat: string;
   status: string;
+  winnerSide?: 0 | 1;
+  outcome?: SportResultOutcome;
   headlineScore: string;
   currentSequence: number;
   updatedAt: string;
@@ -61,7 +65,7 @@ export const sportScoringApi = {
   async feed(scoringMatchId: string): Promise<SportCloudMatchFeed> {
     const client = getSupabaseClient();
     const { data: match, error: matchError } = await client.from('sport_scoring_matches')
-      .select('id, sport_id, competition_id, entrant_a_id, entrant_b_id, match_format, status, current_sequence, updated_at, side_a_players, side_b_players, rules_snapshot, created_by')
+      .select('id, sport_id, competition_id, entrant_a_id, entrant_b_id, match_format, status, winner_side, outcome, current_sequence, updated_at, side_a_players, side_b_players, rules_snapshot, created_by')
       .eq('id', scoringMatchId).single();
     if (matchError) throw matchError;
 
@@ -134,7 +138,7 @@ export const sportScoringApi = {
   async append(input: {
     scoringMatchId: string; clientEventId: string; expectedSequence: number; leaseToken: string;
     kind: SportScoringEventKind; payload: Record<string, unknown>; reversesClientEventId?: string;
-  }): Promise<{ duplicate: boolean; sequence: number }> {
+  }): Promise<{ duplicate: boolean; sequence: number; completed: boolean }> {
     const { data, error } = await getSupabaseClient().rpc('append_sport_scoring_event', {
       p_scoring_match_id: input.scoringMatchId, p_client_event_id: input.clientEventId,
       p_expected_sequence: input.expectedSequence, p_lease_token: input.leaseToken,
@@ -143,7 +147,15 @@ export const sportScoringApi = {
     });
     if (error) throw error;
     const result = data as Record<string, unknown>;
-    return { duplicate: Boolean(result.duplicate), sequence: Number(result.sequence) };
+    return { duplicate: Boolean(result.duplicate), sequence: Number(result.sequence), completed: result.completed === true };
+  },
+
+  /** Puts a finished or abandoned match back in play with its score intact. */
+  async reopen(scoringMatchId: string, reason: string): Promise<void> {
+    const { error } = await getSupabaseClient().rpc('reopen_sport_scoring_match', {
+      p_scoring_match_id: scoringMatchId, p_reason: reason,
+    });
+    if (error) throw error;
   },
 
   subscribe(
@@ -204,7 +216,7 @@ async function listAccountMatches(
     participantMatchIds = [...new Set(memberships.map((row) => String(row.scoring_match_id)))];
   }
   const matchQuery = () => client.from('sport_scoring_matches')
-    .select('id, sport_id, competition_id, entrant_a_id, entrant_b_id, match_format, status, current_sequence, updated_at, side_a_players, side_b_players, rules_snapshot, created_by')
+    .select('id, sport_id, competition_id, entrant_a_id, entrant_b_id, match_format, status, winner_side, outcome, current_sequence, updated_at, side_a_players, side_b_players, rules_snapshot, created_by')
     .eq('sport_id', input.sportId);
   const limit = input.limit ?? 100;
   const [owned, participating] = await Promise.all([
@@ -292,6 +304,8 @@ function toCloudFeed(
     participantB: snapshot?.participant_b ? String(snapshot.participant_b) : sideBPlayers.join(' / ') || 'Entrant B',
     matchFormat: String(match.match_format),
     status: String(match.status),
+    winnerSide: match.winner_side === 0 || match.winner_side === 1 ? match.winner_side : undefined,
+    outcome: outcomeValue(match.outcome),
     headlineScore: snapshot?.headline_score ? String(snapshot.headline_score) : '0-0',
     currentSequence: Number(match.current_sequence),
     updatedAt: String(match.updated_at),
