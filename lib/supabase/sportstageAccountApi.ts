@@ -1,4 +1,4 @@
-import { isSportReleased, releasedSportCodes } from '@/lib/sports/platform/sportRelease';
+import { isSportReleased, NON_CRICKET_SPORTS_ENABLED, releasedSportCodes } from '@/lib/sports/platform/sportRelease';
 
 import { getSupabaseClient } from './client';
 
@@ -8,6 +8,27 @@ export interface SportOption {
   name: string;
   status: 'AVAILABLE' | 'COMING_SOON';
   appRoute?: string;
+}
+
+/**
+ * Sports the member already has that this build hides. Saving sports replaces
+ * the whole list on the server and archives the player profile of anything
+ * missing, so these must be sent back unchanged.
+ */
+export async function hiddenConnectedSportCodes(): Promise<string[]> {
+  if (NON_CRICKET_SPORTS_ENABLED) return [];
+  const client = getSupabaseClient();
+  const { data: { session }, error: sessionError } = await client.auth.getSession();
+  if (sessionError) throw sessionError;
+  if (!session) throw new Error('Sign in to save your sports.');
+  const { data: links, error: linkError } = await client.from('account_sports')
+    .select('sport_id').eq('account_id', session.user.id).neq('access_status', 'SUSPENDED');
+  if (linkError) throw linkError;
+  if (!links?.length) return [];
+  const { data: sports, error } = await client.from('sports').select('code')
+    .in('id', links.map(link => link.sport_id)).neq('availability_status', 'HIDDEN');
+  if (error) throw error;
+  return (sports ?? []).map(sport => String(sport.code)).filter(code => !isSportReleased(code));
 }
 
 export const sportstageAccountApi = {
@@ -35,7 +56,7 @@ export const sportstageAccountApi = {
     if (!allowedPrimarySportCode) throw new Error('Select an available sport');
     const { error } = await getSupabaseClient().rpc('save_my_sports', {
       p_display_name: displayName.trim(),
-      p_sport_codes: allowedSportCodes,
+      p_sport_codes: [...allowedSportCodes, ...await hiddenConnectedSportCodes()],
       p_primary_sport_code: allowedPrimarySportCode,
     });
     if (error) throw error;

@@ -1,6 +1,14 @@
 # Non-Cricket Sports Implementation Roadmap
 
-Last updated: 2026-10-12
+Last updated: 2026-12-26
+
+## Release status: hidden
+
+Since 2026-12-23 every non-cricket sport is hidden from released builds while
+the product is finished. `EXPO_PUBLIC_ENABLE_NON_CRICKET_SPORTS` controls it at
+build time and is off unless exactly `true`. EAS `production` and `preview` set
+it to `false`; `development`, `streaming` and `e2e` keep it on. Server data and
+members' saved sports are kept while hidden.
 
 ## Subsequent UX rollout
 
@@ -34,8 +42,9 @@ commit, migrations, tests, and any deferred work.
 - A tournament is entered by team squads. A league is entered by individual
   players.
 - All current and future non-cricket sports support singles and doubles.
-- Tournament owners schedule every fixture manually. SportStage does not
-  automatically generate draws.
+- SportStage suggests a draw, which the organiser can rearrange before confirming
+  it (approved 2026-12-24, replacing the earlier manual-only decision). Owners can
+  still add fixtures by hand.
 - Only a competition owner or an assigned match official can score a match.
 - Guests can view a limited public live snapshot without an account. Detailed
   scorecards, insights, follows, and cross-sport player statistics require a
@@ -304,7 +313,79 @@ Acceptance criteria:
   rollback procedure.
 - Release checklist passes on supported web and native targets.
 
+## Phase 9 — Competitions that can be finished
+
+Status: `IN PROGRESS`
+
+Scope: every match can reach a result, and the table follows it. Winning point
+and result saved together; recovery for matches already stuck; retirement,
+walkover, abandonment, resume and reopen; organiser awards for matches never
+played; automatic table and player statistics.
+
+Acceptance:
+
+- A lost connection on the winning point cannot leave a match without a result.
+- Every ending updates the table and player statistics without a manual step.
+- A mistaken result can be removed, and the table returns to what it was.
+- A tie counts as soon as a side has won the majority of its matches.
+- Walkovers earn the competition's walkover points.
+- The migration is applied to production before a build that uses it is released.
+
+## Phase 10 — Generated, editable draws
+
+Status: `IN PROGRESS`
+
+Scope: suggest round-robin, group and knockout draws from approved entrants and
+seeds; organisers rearrange and confirm; winners progress to the next round.
+
+Acceptance:
+
+- No draw can be confirmed that leaves a match empty, repeats an entrant or
+  includes someone who is not approved in that division.
+- A confirmed draw creates its matches in one transaction, team-tie matches included.
+- Winners advance after any kind of result. A corrected result corrects the next
+  round until that round has been played, and is refused after that.
+- A knockout cannot stall: ties have an odd number of matches and matches cannot
+  be cancelled, only awarded.
+- Groups have their own tables, and knockout matches earn no league points.
+- The migration is applied to production before a build that uses it is released.
+
 ## Implementation log
+
+### 2026-12-26: Phase 10, editable draws (code complete, not released)
+
+- Commit: `Add editable draws for non-cricket competitions`.
+- Migration: `20261226090000_editable_sport_draws.sql`, after `20261224090000`.
+  Apply both **before** releasing the client. It adds `sport_draws` and
+  `sport_draw_matches`, and re-ranks existing tables within each division.
+- Validation: 12 PGlite tests run draws through the real commands; unit tests
+  cover seeding, byes, groups, qualifiers and edits. The web build was driven in
+  a browser against the migrated schema, from groups to a knockout champion.
+- Review corrections: the chosen format survives a save; new fixtures no longer
+  collide with an existing position after others are removed; the team-tie match
+  editor fits a phone screen.
+- Not verified: the production database, and native iOS and Android builds.
+- Deferred: scheduling many matches at once, third-place matches, replacing an
+  entrant after play starts, head-to-head tie-breaks, doubles pairs in leagues.
+
+### 2026-12-24: Phase 9, competitions that can be finished (code complete, not released)
+
+- Commit: `Make non-cricket competitions finishable`.
+- Migration: `20261224090000_finishable_sport_competitions.sql`. It backfills
+  winners and refreshes tables for existing results. Apply it **before** releasing
+  a client that contains this phase: the new screens read its columns.
+- Validation: 17 PGlite tests run the real migrations; unit tests cover results,
+  timeline and analytics; lint passes. The web build was driven in a browser
+  against the migrated schema: winning point, reopen, undo, saving a stuck match,
+  retirement, table, walkover, tie award, completion warning.
+- Known failures, both also on the previous commit: type errors in
+  `RootAccessGate.tsx` when Expo's generated route types are missing, and a
+  timeout in the 200-run spoiler-guard test under full-suite load (passes alone).
+- Review corrections: ended matches no longer show `LIVE` or `SERVING`; dialogs
+  keep their content while closing; decided fixtures no longer offer check-in;
+  doubles head-to-head points are no longer counted twice.
+- Not verified: the production database, and native iOS and Android builds.
+- Deferred: draws (Phase 10); head-to-head tie-breaks; result notifications.
 
 ### 2026-08-17 — Phase 1 completed
 
@@ -482,6 +563,24 @@ and motion checks are tracked separately in `racquet-player-analytics.md`.
   Final playback lifecycle/filter changes also passed focused lint and types.
 - Deferred: device interaction verification, all-time history beyond the latest
   100 accessible matches, sensor/video shot tracking and shot-attempt conversion.
+
+### 2026-12-23 — Non-cricket sports hidden behind the release toggle
+
+- Commit: `Hide non-cricket sports behind the release toggle`.
+- Migrations: none.
+- Outcome: the existing flag now fails closed, and covers sport routes, direct
+  and return links, watch pages, notifications, live and upcoming feeds, sport
+  pickers, help guides and multi-sport wording.
+- Review corrections: saving a profile while sports are hidden would have
+  removed the member's hidden sports and archived those player profiles, so
+  they are now sent back unchanged. A hidden primary sport no longer sends a
+  member who also has cricket back through setup.
+- Validation: lint, 212 test files / 1578 tests, environment and architecture
+  checks, and web exports with the flag off and on. Browser checks of both
+  exports used mocked server responses. `npm run typecheck` reports only the
+  `RootAccessGate.tsx` route-segment errors that a fresh checkout already had.
+- Deferred: making the non-cricket product release-ready; marketing pages under
+  `website/` still describe all sports.
 
 ## Phase completion update template
 

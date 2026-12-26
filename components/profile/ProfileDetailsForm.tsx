@@ -10,7 +10,7 @@ import { LocationChoiceField } from '@/components/profile/LocationChoiceField';
 import { changeLocation, validateOnboardingDetails, type OnboardingDetails, type OnboardingErrors } from '@/lib/auth/onboardingDetails';
 import { normalizeE164Phone } from '@/lib/auth/phone';
 import { profileCities, profileCountries, profileStates, type LocationChoice } from '@/lib/profile/locations';
-import { isSportReleased } from '@/lib/sports/platform/sportRelease';
+import { isSportReleased, NON_CRICKET_SPORTS_ENABLED } from '@/lib/sports/platform/sportRelease';
 import { accountDetailsApi } from '@/lib/supabase/accountDetailsApi';
 import { saveCloudProfile } from '@/lib/supabase/profiles';
 import { sportstageAccountApi, type SportOption } from '@/lib/supabase/sportstageAccountApi';
@@ -133,22 +133,22 @@ export function ProfileDetailsForm({ editing = false }: { editing?: boolean }) {
   };
 
   return <StagePage focused title={editing ? 'Personal details' : 'Complete your profile'} footer={<StageButton primary title={editing ? 'Save profile details' : 'Save & start playing'} loading={saving} disabled={loading || choosingPhoto || linkBusy || !sports.length || citiesLoading} onPress={() => void complete()} />}>
-    <StageIntro eyebrow={editing ? 'YOUR PROFILE' : 'ONE-TIME SETUP'} title="Make SportStage yours." description={editing ? 'Update your details and sports. Contact details, age and location stay private.' : 'Add your contact details and pick the sports you play. Everything else is optional.'} />
-    <StageNotice>Name, phone, email and sport selection are required. Age, location and photo are optional.</StageNotice>
+    <StageIntro eyebrow={editing ? 'YOUR PROFILE' : 'ONE-TIME SETUP'} title="Make SportStage yours." description={editing ? `Update your details${NON_CRICKET_SPORTS_ENABLED ? ' and sports' : ''}. Contact details, age and location stay private.` : `Add your contact details${NON_CRICKET_SPORTS_ENABLED ? ' and pick the sports you play' : ''}. Everything else is optional.`} />
+    <StageNotice>{NON_CRICKET_SPORTS_ENABLED ? 'Name, phone, email and sport selection are required.' : 'Name, phone and email are required.'} Age, location and photo are optional.</StageNotice>
     <StageField label="Name · required" accessibilityLabel="Name" value={form.name} onChangeText={value => patch('name', value)} editable={!saving} maxLength={100} autoComplete="name" error={errors.name} />
     <StageField label="Contact phone · required" accessibilityLabel="Contact phone" value={form.phone} onChangeText={value => patch('phone', value)} editable={!saving && !linkBusy} keyboardType="phone-pad" autoComplete="tel" placeholder="+91 98765 43210" maxLength={24} error={errors.phone} />
     <StageField label={editing ? 'Contact email · required' : 'Email for sign-in · required'} accessibilityLabel="Contact email" value={form.email} onChangeText={value => patch('email', value)} editable={!saving && !linkBusy && (editing || !verifiedLoginEmail(auth.session?.user))} keyboardType="email-address" autoComplete="email" autoCapitalize="none" autoCorrect={false} maxLength={254} error={errors.email} />
     {!editing ? <EmailLoginVerification value={form.email} disabled={saving || linkBusy} onBusyChange={setLinkBusy} /> : null}
     <StageText variant="small" muted>{editing ? 'Contact details are private. Manage verified sign-in methods separately.' : 'Continue with your verified email. You can add voice-call sign-in later in Account & privacy → Sign-in methods.'}</StageText>
     {editing ? <StageButton title="Manage sign-in methods" onPress={() => router.push('/login-methods' as never)} /> : null}
-    <StageText variant="eyebrow" muted>YOUR SPORTS · REQUIRED</StageText>
-    <StageText variant="small" muted>Your primary sport is where SportStage opens after setup. You can change it anytime.</StageText>
+    {NON_CRICKET_SPORTS_ENABLED ? <><StageText variant="eyebrow" muted>YOUR SPORTS · REQUIRED</StageText>
+    <StageText variant="small" muted>Your primary sport is where SportStage opens after setup. You can change it anytime.</StageText></> : null}
     {loading ? <StageNotice>Loading your profile…</StageNotice> : null}
-    <StageSportPreferences disabled={saving || loading || linkBusy} sports={sports} selectedCodes={form.sports} primaryCode={form.primarySport} onToggle={code => {
+    {NON_CRICKET_SPORTS_ENABLED ? <StageSportPreferences disabled={saving || loading || linkBusy} sports={sports} selectedCodes={form.sports} primaryCode={form.primarySport} onToggle={code => {
       const selected = form.sports.includes(code) ? form.sports.filter(item => item !== code) : [...form.sports, code];
       setForm(current => ({ ...current, sports: selected, primarySport: selected.includes(current.primarySport) ? current.primarySport : selected[0] ?? '' }));
       setErrors(current => ({ ...current, sports: undefined }));
-    }} onPrimary={value => patch('primarySport', value)} />
+    }} onPrimary={value => patch('primarySport', value)} /> : null}
     {errors.sports ? <StageNotice danger>{errors.sports}</StageNotice> : null}
     <StageField label="Age · optional" accessibilityLabel="Age" value={form.age} onChangeText={value => patch('age', value)} editable={!saving} keyboardType="number-pad" maxLength={3} error={errors.age} />
     <StageText variant="eyebrow" muted>YOUR LOCATION · OPTIONAL</StageText>

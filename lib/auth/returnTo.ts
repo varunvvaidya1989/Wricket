@@ -1,3 +1,5 @@
+import { isReleasedPath } from '@/lib/sports/platform/sportRelease';
+
 const TOURNAMENT_RETURN_PATH = /^\/tournament\?id=[A-Za-z0-9_-]+$/;
 const MATCH_RETURN_PATH = /^\/match\?id=[A-Za-z0-9_-]+$/;
 const TEAM_INVITE_RETURN_PATH = /^\/wricket\/team\/join\?token=[a-f0-9]{48}$/;
@@ -12,6 +14,7 @@ export function safeAuthReturnTo(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   try {
     const decoded = decodeURIComponent(value).trim();
+    if (!isReleasedPath(decoded)) return undefined;
     return TOURNAMENT_RETURN_PATH.test(decoded)
       || MATCH_RETURN_PATH.test(decoded)
       || TEAM_INVITE_RETURN_PATH.test(decoded)

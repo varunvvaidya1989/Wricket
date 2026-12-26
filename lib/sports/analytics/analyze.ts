@@ -73,8 +73,10 @@ export function analyzePlayer(sportId: ScoringSportId, matches: readonly SportCl
     result.matches++;
     const doubles = match.matchFormat !== 'SINGLES';
     if (doubles) result.doubles++;
-    const wonMatch = finalState.winner === side;
-    const completed = match.status === 'COMPLETED' && finalState.isComplete;
+    // A retired or awarded match has a saved winner without a finished score.
+    const decidedEarly = match.winnerSide !== undefined && (match.outcome === 'RETIREMENT' || match.outcome === 'AWARDED');
+    const wonMatch = (match.winnerSide ?? finalState.winner) === side;
+    const completed = match.status === 'COMPLETED' && (finalState.isComplete || decidedEarly);
     if (completed) {
       result.completed++; if (wonMatch) result.wins++;
       const opponentKey = [...opponentIds].sort().join('|');
@@ -132,7 +134,7 @@ export function analyzePlayer(sportId: ScoringSportId, matches: readonly SportCl
         if ((metric.outcome && metric.outcome === detail) || (metric.stroke && metric.stroke === observation.stroke && detail && WINNER_OUTCOMES.has(detail))) result.signature[index].count++;
       });
     });
-    result.trend.push({ id: match.id, date: match.updatedAt, opponent: opponentName, result: completed ? wonMatch ? 'W' : 'L' : match.status === 'COMPLETED' ? 'Unverified' : match.status, points, timeline });
+    result.trend.push({ id: match.id, date: match.updatedAt, opponent: opponentName, result: completed ? wonMatch ? 'W' : 'L' : match.outcome === 'WALKOVER' ? 'Walkover' : match.status === 'COMPLETED' ? 'Unverified' : match.status, points, timeline });
   }
   result.opponents = [...opponents.values()].sort((a, b) => b.record.total - a.record.total);
   result.partners = [...partners.values()].sort((a, b) => b.record.total - a.record.total);

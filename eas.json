@@ -11,6 +11,7 @@
         "APP_ENV": "test",
         "EXPO_NO_DOTENV": "1",
         "EXPO_PUBLIC_WRICKET_E2E": "true",
+        "EXPO_PUBLIC_ENABLE_NON_CRICKET_SPORTS": "true",
         "EXPO_PUBLIC_SUPABASE_URL": "http://127.0.0.1:54321",
         "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_e2e_offline_smoke"
       },
@@ -49,7 +50,7 @@
         "APP_ENV": "preview",
         "EXPO_PUBLIC_SUPABASE_URL": "https://lzgnuqwvsioinwwrsdvn.supabase.co",
         "EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_fJTEMeoW5pPTS2MFYSvRjA_GpRoFN2I",
-        "EXPO_PUBLIC_ENABLE_NON_CRICKET_SPORTS": "true"
+        "EXPO_PUBLIC_ENABLE_NON_CRICKET_SPORTS": "false"
       },
       "android": {
         "buildType": "apk"
@@ -76,7 +77,7 @@
       },
       "env": {
         "APP_ENV": "production",
-        "EXPO_PUBLIC_ENABLE_NON_CRICKET_SPORTS": "true"
+        "EXPO_PUBLIC_ENABLE_NON_CRICKET_SPORTS": "false"
       }
     }
   },

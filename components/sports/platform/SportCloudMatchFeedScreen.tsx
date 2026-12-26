@@ -9,6 +9,7 @@ import { RacquetScorePanel } from '@/components/sports/scoring/RacquetScorePanel
 import { StreamPlayer, type StreamPlaybackSync } from '@/components/streaming/StreamPlayer';
 import { useSpoilerGuardedSnapshot } from '@/components/streaming/StreamScoreBug';
 import { SPORT_CONFIGS, SPORT_PRESENTATION, activePointEvents, replay, sportRulesSummary, type ScoringSportId } from '@/lib/sports/scoring';
+import { scoringMatchResult } from '@/lib/sports/platform/matchResult';
 import { buildSportMatchTimeline } from '@/lib/sports/platform/sportMatchTimeline';
 import { isLiveVideoEnabled, isStreamingSport, streamSportFromSportId } from '@/lib/streaming/contract';
 import { racquetScoreFromFeed } from '@/lib/streaming/racquetScoreSnapshot';
@@ -60,7 +61,8 @@ export function SportCloudMatchFeedScreen({ sportId }: { sportId: ScoringSportId
     const options = feed.rulesSnapshot.options && typeof feed.rulesSnapshot.options === 'object' && !Array.isArray(feed.rulesSnapshot.options) ? feed.rulesSnapshot.options as Record<string, boolean | number | string | undefined> : {};
     const settings = { initialServer: feed.rulesSnapshot.initial_server === 1 ? 1 as const : 0 as const, options };
     const sideNames = [feed.participantA, feed.participantB] as const;
-    return { options, sideNames, state: replay(config, activePointEvents(feed.events), settings), timeline: buildSportMatchTimeline(config, feed.events, sideNames, settings) };
+    const state = replay(config, activePointEvents(feed.events), settings);
+    return { options, sideNames, state, result: scoringMatchResult(feed, state, sideNames), timeline: buildSportMatchTimeline(config, feed.events, sideNames, settings) };
   }, [config, feed, feedOwner, id, owner]);
   // Live video (flag on, streaming sports only): player on the watch tab, and the
   // score panel and rally list held back with the video (spoiler guard).
@@ -82,7 +84,7 @@ export function SportCloudMatchFeedScreen({ sportId }: { sportId: ScoringSportId
     const score = racquetScoreFromFeed(feed, videoSport);
     if (!score) return undefined;
     // Any new event (points, undos, corrections) changes the key, so it is delayed too.
-    return { key: `${score.key}#${feed.events.length}#${feed.events.at(-1)?.sequence ?? 0}`, score, state: view.state, timeline: view.timeline, status: feed.status };
+    return { key: `${score.key}#${feed.events.length}#${feed.events.at(-1)?.sequence ?? 0}`, score, state: view.state, result: view.result, timeline: view.timeline, status: feed.status };
   }, [feed, videoSport, view]);
   const guardedPanels = useSpoilerGuardedSnapshot(panels, sync?.delayMs ?? DEFAULT_SPOILER_DELAY_MS, videoOnScreen ? sync?.hold ?? true : false);
   if (loading && !view) return <StagePage focused title="Match view" eyebrow={config.name.toUpperCase()}><StageNotice>Opening the match · getting the latest score…</StageNotice></StagePage>;
@@ -112,8 +114,8 @@ export function SportCloudMatchFeedScreen({ sportId }: { sportId: ScoringSportId
         </View> : null}
       </View> : null}
       {shown ? <>
-        <RacquetScorePanel config={config} state={shown.state} sideNames={view.sideNames} accent={colors.accent} />
-        {shown.state.isComplete && shown.state.winner !== undefined ? <StageIntro eyebrow="MATCH WINNER" title={view.sideNames[shown.state.winner]} description="Completed result from the recorded match." /> : null}
+        <RacquetScorePanel config={config} state={shown.state} sideNames={view.sideNames} accent={colors.accent} ended={shown.result} />
+        {shown.result ? <StageIntro eyebrow={shown.result.winner === undefined ? 'NO RESULT' : 'MATCH WINNER'} title={shown.result.title} description={`${shown.result.detail}.`} /> : null}
       </> : <StageNotice>Syncing the score with the video…</StageNotice>}
       <StageNotice>{statusLabel} · {realtimeConnected ? 'Live updates connected' : 'Live updates reconnecting'} · Score updated {new Date(feed.updatedAt).toLocaleString()}</StageNotice>
       {feed.competitionId ? <TournamentSponsors key={feed.competitionId} parent={{ kind: 'sport', id: feed.competitionId }} placement="match" /> : null}
@@ -130,7 +132,7 @@ export function SportCloudMatchFeedScreen({ sportId }: { sportId: ScoringSportId
     </>}
     <Modal visible={shareOpen} transparent animationType="fade" onRequestClose={() => setShareOpen(false)}><View style={styles.overlay}><View style={styles.dialog}><ScrollView contentContainerStyle={{ gap: 16 }}>
       <StageIntro eyebrow="MATCH LINK" title="Share the match." description="Preview the current score, then share the spectator link." />
-      <RacquetScorePanel config={config} state={view.state} sideNames={view.sideNames} accent={colors.accent} />
+      <RacquetScorePanel config={config} state={view.state} sideNames={view.sideNames} accent={colors.accent} ended={view.result} />
       {shareError ? <StageNotice>{shareError}</StageNotice> : null}
       <StageButton primary title="Share spectator link" onPress={() => void share()} /><StageButton title="Back to match" onPress={() => setShareOpen(false)} />
     </ScrollView></View></View></Modal>

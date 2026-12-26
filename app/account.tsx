@@ -20,6 +20,7 @@ import { LegacyPlayerCandidate, legacyPlayerLinkApi } from '@/lib/supabase/legac
 import { normalizeE164Phone } from '@/lib/auth/phone';
 import { safeAuthReturnTo } from '@/lib/auth/returnTo';
 import { accountEmailUpdate } from '@/lib/auth/accountEmail';
+import { NON_CRICKET_SPORTS_ENABLED } from '@/lib/sports/platform/sportRelease';
 import { sportHome, stageSports } from '@/lib/sports/platform/connectedExperience';
 
 const cricketRoles: { value: CricketRole; label: string }[] = [
@@ -241,9 +242,9 @@ export default function AccountScreen() {
     {accountError ? <StageNotice retry={() => setLoadAttempt(value => value + 1)}>{accountError}</StageNotice> : null}
     <StageList>
       <StageRow symbol="↗" title="Sign-in methods" detail="Verify email and voice-call login for this same account" onPress={() => router.push('/login-methods' as Href)} />
-      <StageRow symbol="+" title="Personal details" detail="Contact details, age, location, sports and photo" onPress={() => router.push('/profile-details' as Href)} />
+      <StageRow symbol="+" title="Personal details" detail={`Contact details, age, location${NON_CRICKET_SPORTS_ENABLED ? ', sports' : ''} and photo`} onPress={() => router.push('/profile-details' as Href)} />
       <StageRow symbol={initials(auth.profile?.displayName ?? '')} title="Edit identity" detail="Display name and private contact details" onPress={() => router.push('/account?section=identity')} />
-      <StageRow symbol="+" title="Connected sports" detail={auth.profile?.connectedSports.filter(sport => sport.accessStatus !== 'SUSPENDED').map(sport => sport.name).join(' · ') || 'Choose the sports you play'} onPress={() => router.push('/account?section=sports')} />
+      {NON_CRICKET_SPORTS_ENABLED ? <StageRow symbol="+" title="Connected sports" detail={auth.profile?.connectedSports.filter(sport => sport.accessStatus !== 'SUSPENDED').map(sport => sport.name).join(' · ') || 'Choose the sports you play'} onPress={() => router.push('/account?section=sports')} /> : null}
       {auth.session?.user.email ? <StageRow symbol="↗" title="Password & security" detail="Change your sign-in password" onPress={() => router.push('/change-password')} /> : null}
       <StageRow symbol="↗" title="Link a cricket record" detail="Review your historical player identity" onPress={() => router.push('/account?section=cricket')} />
       <StageRow symbol="↗" title="Connected apps" detail="AuctionYodha player connections" onPress={() => router.push('/account?section=apps')} />

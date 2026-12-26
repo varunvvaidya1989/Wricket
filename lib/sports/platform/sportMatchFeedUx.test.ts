@@ -39,7 +39,7 @@ describe('non-cricket live feed copy and hierarchy', () => {
     expect(scorer).toContain('setPendingWinner(winner)');
     expect(rallyDetails).toContain('pointDetailChoiceLabel(option.value, winner, sideNames)');
     expect(rallyDetails).toContain('title="Record point"');
-    expect(scorer).toContain('onPoint={canScore && !state.isComplete ? choosePointWinner : undefined}');
+    expect(scorer).toContain('onPoint={canPlay && !state.isComplete ? choosePointWinner : undefined}');
     expect(scorer).not.toContain('POINT DETAIL');
   });
 

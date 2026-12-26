@@ -5,6 +5,7 @@ import { AccessibilityInfo, Animated, Easing, StyleSheet, View, useWindowDimensi
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Text } from '@/components/ui/Text';
+import { NON_CRICKET_SPORTS_ENABLED } from '@/lib/sports/platform/sportRelease';
 import { colors } from '@/lib/theme/colors';
 
 const logo = require('@/assets/sportstage/logo/sportstage-mark-rounded-512.png');
@@ -79,7 +80,7 @@ export function AnimatedSportStageSplash({ ready = false, onFinish }: { ready?: 
         </View>
         <Animated.View style={[styles.copy, { opacity: entrance }]}>
           <Text variant="h1" style={[styles.wordmark, compact && styles.wordmarkCompact]}>Sport<Text style={[styles.wordmark, compact && styles.wordmarkCompact, styles.wordmarkAccent]}>Stage</Text></Text>
-          <Text variant="body" tone="muted" style={styles.tagline}>Every sport. One stage.</Text>
+          <Text variant="body" tone="muted" style={styles.tagline}>{NON_CRICKET_SPORTS_ENABLED ? 'Every sport. One stage.' : 'Your game. One stage.'}</Text>
         </Animated.View>
       </Animated.View>
     </View>
@@ -88,7 +89,7 @@ export function AnimatedSportStageSplash({ ready = false, onFinish }: { ready?: 
         <View style={styles.rail}><Animated.View style={[styles.railSignal, { transform: [{ translateX: reducedMotion ? 24 : rail.interpolate({ inputRange: [0, 1], outputRange: [0, 48] }) }] }]} /></View>
         <Text variant="caption" tone="muted" style={styles.loading}>Opening your stage</Text>
       </View>
-      {!compact ? <View style={styles.sports}>
+      {!compact && NON_CRICKET_SPORTS_ENABLED ? <View style={styles.sports}>
         <Text variant="caption" tone="dim" style={styles.sportsLine}>Cricket · Tennis · Badminton</Text>
         <Text variant="caption" tone="dim" style={styles.sportsLine}>Padel · Table tennis · Pickleball</Text>
       </View> : null}

@@ -25,10 +25,14 @@ interface Props {
 export function SportCompetitionOverview({ detail, sportId, catalogCode, accent, playerStats, onEdit, onRules }: Props) {
   const { competition } = detail;
   const approved = detail.entries.filter((entry) => entry.status === 'APPROVED');
+  const fixtures = detail.fixtures.filter((fixture) => fixture.status !== 'CANCELLED');
   const matches = competition.kind === 'TOURNAMENT'
-    ? detail.fixtures.flatMap((fixture) => fixture.matches)
-    : detail.fixtures;
-  const completed = matches.filter((match) => match.scoringStatus === 'COMPLETED').length;
+    ? fixtures.flatMap((fixture) => fixture.matches)
+    : fixtures;
+  // A tie won by walkover has no matches left to play.
+  const awarded = competition.kind === 'TOURNAMENT'
+    ? fixtures.filter((fixture) => fixture.tie?.outcome === 'WALKOVER').flatMap((fixture) => fixture.matches).length : 0;
+  const completed = awarded + matches.filter((match) => match.scoringStatus === 'COMPLETED' || match.result).length;
   const live = matches.filter((match) => match.scoringStatus === 'LIVE' || match.scoringStatus === 'IN_PROGRESS').length;
   const primaryVenue = detail.venues[0];
   const mapUrl = primaryVenue?.googleMapsUrl ?? (primaryVenue?.latitude !== undefined && primaryVenue.longitude !== undefined

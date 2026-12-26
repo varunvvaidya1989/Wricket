@@ -18,6 +18,18 @@ const point = (
 });
 
 describe('sport match viewer timeline', () => {
+  it('explains retirements, walkovers, awards and reopened matches', () => {
+    const event = (sequence: number, kind: SportCloudScoringEvent['kind'], payload: Record<string, unknown>): SportCloudScoringEvent => ({ ...point(sequence, 0), clientEventId: `${kind}-${sequence}`, kind, payload });
+    const [award, abandoned, reopened, retired] = buildSportMatchTimeline(TENNIS_CONFIG, [
+      point(1, 0), event(2, 'RETIREMENT', { winner_side: 1 }), event(3, 'CORRECTION', { action: 'REOPENED' }), event(4, 'ABANDONED', {}),
+      event(5, 'COMPLETED', { winner_side: 0, outcome: 'AWARDED' }),
+    ], ['Asha', 'Ben'], { initialServer: 0 });
+    expect(retired.description).toMatch(/^Asha retired · Ben won/);
+    expect(reopened.title).toBe('Match reopened');
+    expect(abandoned.description).toMatch(/^Stopped without a winner/);
+    expect(award.description).toMatch(/^Awarded to Asha by the organiser/);
+  });
+
   it('reconstructs each score and uses player identities for historical points', () => {
     const timeline = buildSportMatchTimeline(
       TENNIS_CONFIG,

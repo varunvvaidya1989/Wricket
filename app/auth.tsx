@@ -7,6 +7,7 @@ import { useAuth } from '@/components/providers/AuthProvider';
 import { SportOption, sportstageAccountApi } from '@/lib/supabase/sportstageAccountApi';
 import { authErrorMessage } from '@/lib/supabase/authErrors';
 import { StageSportPreferences } from '@/components/sports/platform/StageSportPreferences';
+import { NON_CRICKET_SPORTS_ENABLED } from '@/lib/sports/platform/sportRelease';
 import { normalizePhoneParts } from '@/lib/auth/phone';
 import { safeAuthReturnTo } from '@/lib/auth/returnTo';
 import { StageButton, StageField, StageIntro, StageNotice, StagePage, StageStateArt, StageText } from '@/components/sports/platform/StageUI';
@@ -135,7 +136,7 @@ export default function AuthScreen() {
       <Pressable accessibilityRole="button" accessibilityLabel={showPassword ? 'Hide password' : 'Show password'} accessibilityState={{ disabled: saving }} disabled={saving} onPress={() => setShowPassword(value => !value)} style={{ position: 'absolute', right: 4, top: 33, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}><MaterialCommunityIcons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={20} color="#a8b5aa" /></Pressable>
     </View> : null}
     {creating ? <StageField editable={!saving} label="Confirm password" value={confirmPassword} onChangeText={value => { setConfirmPassword(value); clearValidationField('confirmPassword'); }} placeholder="Confirm password" secureTextEntry autoCapitalize="none" autoComplete="new-password" error={fieldErrors.confirmPassword} /> : null}
-    {creating ? <View style={{ gap: 10 }}><StageText variant="eyebrow" muted>YOUR SPORTS</StageText><StageText muted>Choose your sports and a primary sport. You can change these from your account.</StageText><StageSportPreferences disabled={saving} sports={sports} selectedCodes={selectedSportCodes} primaryCode={primarySportCode} onToggle={code => toggleSport(code, selectedSportCodes, primarySportCode, setSelectedSportCodes, setPrimarySportCode)} onPrimary={setPrimarySportCode} />{fieldErrors.sports ? <StageNotice>{fieldErrors.sports}</StageNotice> : null}</View> : null}
+    {creating && NON_CRICKET_SPORTS_ENABLED ? <View style={{ gap: 10 }}><StageText variant="eyebrow" muted>YOUR SPORTS</StageText><StageText muted>Choose your sports and a primary sport. You can change these from your account.</StageText><StageSportPreferences disabled={saving} sports={sports} selectedCodes={selectedSportCodes} primaryCode={primarySportCode} onToggle={code => toggleSport(code, selectedSportCodes, primarySportCode, setSelectedSportCodes, setPrimarySportCode)} onPrimary={setPrimarySportCode} />{fieldErrors.sports ? <StageNotice>{fieldErrors.sports}</StageNotice> : null}</View> : null}
     {formError ? <StageNotice>{formError}</StageNotice> : null}
     {submitButton}
     {!creating ? <AuthLink title={passwordSignIn ? 'Use one-time email link' : 'Sign in with password'} muted disabled={saving} onPress={() => { setPasswordSignIn(value => !value); setFormError(undefined); setFieldErrors({}); }} /> : null}

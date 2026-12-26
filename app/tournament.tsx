@@ -14,6 +14,7 @@ import { getTournamentByCloudId } from '@/lib/wricket/db/repo';
 import { syncTournamentData } from '@/lib/wricket/sync/tournamentSync';
 import { tournamentGuestWorkspaceApi, type GuestTournamentWorkspace } from '@/lib/supabase/tournamentGuestWorkspace';
 import { TournamentDetailContent, type TournamentTab } from '@/components/wricket/tournament/TournamentDetailScreen';
+import { NON_CRICKET_SPORTS_ENABLED } from '@/lib/sports/platform/sportRelease';
 import { colors } from '@/lib/theme/colors';
 import { radius, spacing } from '@/lib/theme/spacing';
 
@@ -112,7 +113,7 @@ export default function SharedTournamentScreen() {
   );
   return <Screen>
     <View style={styles.page}>
-      <View style={styles.brandRow}><SportStageLogo size={54} /><View><Text variant="overline" tone="accent">SPORTSTAGE INVITE</Text><Text variant="caption" tone="muted">Every sport. One stage.</Text></View></View>
+      <View style={styles.brandRow}><SportStageLogo size={54} /><View><Text variant="overline" tone="accent">SPORTSTAGE INVITE</Text><Text variant="caption" tone="muted">{NON_CRICKET_SPORTS_ENABLED ? 'Every sport. One stage.' : 'Your game. One stage.'}</Text></View></View>
       <View style={styles.card}>
         <View style={styles.icon}><MaterialCommunityIcons name="trophy-outline" size={34} color={colors.gold} /></View>
         <Text variant="h1">Tournament shared with you</Text>

@@ -57,7 +57,10 @@ export async function getCloudProfile(userId: string): Promise<CloudProfile | nu
       isPrimary: relationship.is_primary || sport.id === data.primary_sport_id,
     };
   });
-  const primarySport = connectedSports.find(sport => sport.id === data.primary_sport_id || sport.isPrimary);
+  // A hidden primary sport must not send a member with cricket back through setup.
+  const primarySport = connectedSports.find(sport => sport.id === data.primary_sport_id || sport.isPrimary)
+    ?? ((sports ?? []).some(sport => sport.id === data.primary_sport_id && !isSportReleased(sport.code))
+      ? connectedSports.find(sport => sport.accessStatus === 'ACTIVE') : undefined);
   return { id: data.id, displayName: data.display_name, avatarUrl: data.avatar_url, onboardingStatus: data.onboarding_status, primarySport, connectedSports, detailsComplete: Boolean(accountDetails?.completed_at) };
 }
 

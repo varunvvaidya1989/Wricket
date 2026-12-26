@@ -11,6 +11,7 @@ import { WricketHeader } from '@/components/wricket/ui/WricketHeader';
 import { Screen } from '@/components/ui/Screen';
 import { Text } from '@/components/wricket/ui/Text';
 import { colors } from '@/lib/wricket/presentation/design';
+import { NON_CRICKET_SPORTS_ENABLED } from '@/lib/sports/platform/sportRelease';
 import { spacing } from '@/lib/theme/spacing';
 import { PlayerProfile, playerProfileApi } from '@/lib/supabase/playerProfileApi';
 import { LegacyLinkResolution, legacyPlayerLinkApi } from '@/lib/supabase/legacyPlayerLinkApi';
@@ -50,7 +51,7 @@ export default function MeScreen() {
       </Card>
       <MenuCard icon="account-edit-outline" label="Edit player & account" onPress={() => router.push('/account')} />
       {ayLink?.status === 'VERIFIED_MATCH' || ayLink?.status === 'CONTACT_CONFLICT' ? <MenuCard icon="link-variant" label="Link player from AuctionYodha" accent onPress={() => router.push('/wricket/ay-profile-link')} /> : null}
-      <MenuCard icon="trophy-outline" label="Explore sports" accent onPress={() => router.replace('/apps')} />
+      {NON_CRICKET_SPORTS_ENABLED ? <MenuCard icon="trophy-outline" label="Explore sports" accent onPress={() => router.replace('/apps')} /> : null}
       <AdPrivacyOptions />
       <MenuCard icon="information-outline" label="About SportStage" onPress={() => void Linking.openURL('https://www.sportstageapp.com/about').catch(() => Alert.alert('Could not open About SportStage', 'Please check your connection and try again.'))} />
       <SportStageSignOutActions />
