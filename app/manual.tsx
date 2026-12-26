@@ -64,10 +64,23 @@ const allSportsGuides: ManualSection[] = [
     ],
   },
   {
+    id: 'draw', icon: 'tournament', title: 'Make a draw',
+    summary: 'Suggest groups, a round robin or a knockout, rearrange it, then create the matches.', path: 'Competition → Manage competition → Draw',
+    steps: [
+      'Approve entries and lock registration. You can prepare a draft earlier, but not confirm it.',
+      'Choose Round robin / groups or Knockout, and tap the strongest entrants in order if you want seeds.',
+      'Suggest a draw, then tap two entrants to swap them. In groups, you can also move an entrant to another group.',
+      'Confirm the draw to create the matches. You can take it back and edit it until the first point is played.',
+      'In a knockout, winners move on by themselves. Set a time and court for later rounds before you know who is playing.',
+      'After groups, open Knockout and choose how many go through from each group.',
+    ],
+    note: 'If someone drops out after play starts, award their opponent a walkover from Manage fixture.',
+  },
+  {
     id: 'schedule', icon: 'calendar-clock-outline', title: 'Schedule and prepare fixtures',
     summary: 'Choose opponents, time, court, match order, officials, and lineups.', path: 'Competition → Manage competition → Schedule & courts',
     steps: [
-      'Lock registration, then choose two approved entrants from the same division in Schedule & courts.',
+      'Matches from a draw appear in Schedule & courts. To add one by hand, lock registration and choose two approved entrants from the same division.',
       'Select the stage, venue, court, and local start time.',
       'For a tournament team tie, add its singles or doubles matches in playing order.',
       'Open Manage fixture to record attendance, change time or court, reorder, edit matches, or cancel.',

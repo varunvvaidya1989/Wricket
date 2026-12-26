@@ -5,6 +5,8 @@ import { getSupabaseClient } from './client';
 export interface SportStanding {
   entryId: string; rank: number; played: number; won: number; drawn: number;
   lost: number; points: number; rubbersWon: number; rubbersLost: number;
+  /** Set when the entrant plays in a confirmed round robin; ranks are per division and group. */
+  groupNumber?: number;
 }
 
 export interface MySportStatistic {
@@ -18,13 +20,13 @@ export interface CompetitionPlayerStatistic {
 export const sportResultsApi = {
   async listStandings(competitionId: string): Promise<SportStanding[]> {
     const { data, error } = await getSupabaseClient().from('sport_competition_standings')
-      .select('entry_id, rank, played, won, drawn, lost, points, rubbers_won, rubbers_lost')
+      .select('entry_id, rank, played, won, drawn, lost, points, rubbers_won, rubbers_lost, group_number')
       .eq('competition_id', competitionId).order('rank').order('entry_id');
     if (error) throw error;
     return (data ?? []).map(row => ({ entryId: String(row.entry_id), rank: Number(row.rank),
       played: Number(row.played), won: Number(row.won), drawn: Number(row.drawn),
       lost: Number(row.lost), points: Number(row.points), rubbersWon: Number(row.rubbers_won),
-      rubbersLost: Number(row.rubbers_lost) }));
+      rubbersLost: Number(row.rubbers_lost), groupNumber: row.group_number === null ? undefined : Number(row.group_number) }));
   },
   async listCompetitionPlayerStatistics(competitionId: string): Promise<CompetitionPlayerStatistic[]> {
     const { data, error } = await getSupabaseClient().from('sport_player_statistics')

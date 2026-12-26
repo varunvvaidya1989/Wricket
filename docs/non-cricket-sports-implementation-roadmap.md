@@ -1,6 +1,6 @@
 # Non-Cricket Sports Implementation Roadmap
 
-Last updated: 2026-12-24
+Last updated: 2026-12-26
 
 ## Release status: hidden
 
@@ -42,9 +42,9 @@ commit, migrations, tests, and any deferred work.
 - A tournament is entered by team squads. A league is entered by individual
   players.
 - All current and future non-cricket sports support singles and doubles.
-- SportStage may generate a draw for the organiser, who can edit it before it is
-  published (approved 2026-12-24, replacing the earlier manual-only decision).
-  Until that ships, owners schedule every fixture manually.
+- SportStage suggests a draw, which the organiser can rearrange before confirming
+  it (approved 2026-12-24, replacing the earlier manual-only decision). Owners can
+  still add fixtures by hand.
 - Only a competition owner or an assigned match official can score a match.
 - Guests can view a limited public live snapshot without an account. Detailed
   scorecards, insights, follows, and cross-sport player statistics require a
@@ -333,12 +333,40 @@ Acceptance:
 
 ## Phase 10 — Generated, editable draws
 
-Status: `PENDING`
+Status: `IN PROGRESS`
 
-Scope: generate round-robin and knockout draws from approved entrants and seeds;
-organisers edit before publishing; winners progress to the next round.
+Scope: suggest round-robin, group and knockout draws from approved entrants and
+seeds; organisers rearrange and confirm; winners progress to the next round.
+
+Acceptance:
+
+- No draw can be confirmed that leaves a match empty, repeats an entrant or
+  includes someone who is not approved in that division.
+- A confirmed draw creates its matches in one transaction, team-tie matches included.
+- Winners advance after any kind of result. A corrected result corrects the next
+  round until that round has been played, and is refused after that.
+- A knockout cannot stall: ties have an odd number of matches and matches cannot
+  be cancelled, only awarded.
+- Groups have their own tables, and knockout matches earn no league points.
+- The migration is applied to production before a build that uses it is released.
 
 ## Implementation log
+
+### 2026-12-26: Phase 10, editable draws (code complete, not released)
+
+- Commit: `Add editable draws for non-cricket competitions`.
+- Migration: `20261226090000_editable_sport_draws.sql`, after `20261224090000`.
+  Apply both **before** releasing the client. It adds `sport_draws` and
+  `sport_draw_matches`, and re-ranks existing tables within each division.
+- Validation: 12 PGlite tests run draws through the real commands; unit tests
+  cover seeding, byes, groups, qualifiers and edits. The web build was driven in
+  a browser against the migrated schema, from groups to a knockout champion.
+- Review corrections: the chosen format survives a save; new fixtures no longer
+  collide with an existing position after others are removed; the team-tie match
+  editor fits a phone screen.
+- Not verified: the production database, and native iOS and Android builds.
+- Deferred: scheduling many matches at once, third-place matches, replacing an
+  entrant after play starts, head-to-head tie-breaks, doubles pairs in leagues.
 
 ### 2026-12-24: Phase 9, competitions that can be finished (code complete, not released)
 
